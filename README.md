@@ -111,6 +111,18 @@ Physical-device testing is still required for Android permission UX, sustained
 performance, networking and Roku interoperability; automated tests do not
 establish those behaviors.
 
+For a workstation-assisted live check, start the utility first, then start
+PixelStream on Android and approve screen capture:
+
+```sh
+python3 tools/test_android_to_roku.py --roku <ROKU_LAN_IP>
+```
+
+The utility waits over ADB for a new active session, fetches and validates
+multiple JPEGs with advancing frame sequences, then sends the existing
+development-only Roku launch request. It does not start Android capture; Roku
+playback still needs physical-device confirmation.
+
 The local build environment must provide JDK 17 and Android SDK platform/build
 tools 35. This repository does not check in a generated APK.
 

@@ -26,15 +26,19 @@ import java.net.ServerSocket
 import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
+import java.nio.ByteBuffer
 import kotlin.math.min
 
 class CaptureService : Service() {
     private val latest = LatestFrame()
     private var executor = Executors.newSingleThreadExecutor()
     private val frameLock = Any()
-    private var pendingImage: Image? = null
+    private val readerLock = Any()
+    private var pendingFrame: CapturedPixels? = null
     private var processingImage = false
     private val handler = Handler(Looper.getMainLooper())
+    private var captureThread: HandlerThread? = null
+    private var captureHandler: Handler? = null
     private val random = SecureRandom()
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
@@ -54,12 +58,28 @@ class CaptureService : Service() {
     private var servedFrames = 0L
     private var servedBytes = 0L
     private var statsAt = 0L
+    private var captureGeneration = 0L
+    @Volatile private var sessionActive = false
+    private var terminationLogged = false
+    private val capturedCount = AtomicLong()
+    private val encodedCount = AtomicLong()
+    private val droppedCount = AtomicLong()
+    private val servedCount = AtomicLong()
+    private val lastDiagnosticsAt = AtomicLong()
+    private val lastStatsWriteAt = AtomicLong()
+
+    private data class CapturedPixels(
+        val bytes: ByteArray, val width: Int, val height: Int,
+        val cropLeft: Int, val cropTop: Int, val cropWidth: Int, val cropHeight: Int,
+        val pixelStride: Int, val rowStride: Int, val generation: Long
+    )
 
     override fun onBind(intent: Intent?) = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP) { stopSession(); return START_NOT_STICKY }
+        if (intent?.action == ACTION_STOP) { stopSession("user requested stop"); return START_NOT_STICKY }
         if (projection != null) return START_STICKY
+        terminationLogged = false
         if (executor.isShutdown) executor = Executors.newSingleThreadExecutor()
         val startingNotification = notification("Starting screen stream")
         if (Build.VERSION.SDK_INT >= 29) {
@@ -67,8 +87,13 @@ class CaptureService : Service() {
         } else startForeground(NOTIFICATION_ID, startingNotification)
         val resultCode = intent?.getIntExtra(EXTRA_RESULT, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
         val data = projectionData(intent)
-        if (resultCode != Activity.RESULT_OK || data == null) { stopSession(); return START_NOT_STICKY }
+        if (resultCode != Activity.RESULT_OK || data == null) { stopSession("screen capture permission was not granted"); return START_NOT_STICKY }
         try {
+            capturedCount.set(0); encodedCount.set(0); droppedCount.set(0); servedCount.set(0)
+            lastDiagnosticsAt.set(0); lastStatsWriteAt.set(0)
+            captureThread = HandlerThread("pixelstream-capture").also { it.start() }
+            captureHandler = Handler(captureThread!!.looper)
+            sessionActive = true
             token = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
             startedAt = SystemClock.elapsedRealtime()
             lastRequest = startedAt
@@ -86,7 +111,7 @@ class CaptureService : Service() {
             }.also { it.enable() }
             handler.post(inactivityCheck)
             refreshNotification()
-        } catch (e: Exception) { logError("Capture session startup failed", e); stopSession() }
+        } catch (e: Exception) { logError("Capture session startup failed", e); stopSession("capture session startup failed") }
         return START_NOT_STICKY
     }
 
@@ -105,28 +130,51 @@ class CaptureService : Service() {
 
     private fun configureDisplay() {
         val (w, h) = displaySize()
-        width = w; height = h
         val density = resources.displayMetrics.densityDpi
+        synchronized(readerLock) {
+        if (!sessionActive) return
+        width = w; height = h
+        captureGeneration++
         reader?.close()
-        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2).also { r ->
+        reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 4).also { r ->
             r.setOnImageAvailableListener({ source ->
-                val image = source.acquireLatestImage() ?: return@setOnImageAvailableListener
-                val now = SystemClock.elapsedRealtime()
-                if (now - lastQueuedAt.get() < FRAME_INTERVAL_MS) {
-                    image.close()
+                if (!sessionActive) return@setOnImageAvailableListener
+                val image = try { source.acquireLatestImage() } catch (e: Exception) {
+                    logWarning("ImageReader acquisition failed", e)
+                    droppedCount.incrementAndGet()
+                    reportFrameDiagnostics()
+                    return@setOnImageAvailableListener
+                } ?: return@setOnImageAvailableListener
+                val pixels = try {
+                    synchronized(readerLock) {
+                        if (!sessionActive || source !== reader) null else copyPixels(image, captureGeneration)
+                    }
+                } catch (e: Exception) {
+                    logWarning("ImageReader pixel copy failed", e)
+                    null
+                } finally { image.close() }
+                if (pixels == null) {
+                    droppedCount.incrementAndGet()
+                    reportFrameDiagnostics()
                     return@setOnImageAvailableListener
                 }
-                lastQueuedAt.set(now)
+                capturedCount.incrementAndGet()
+                if (SystemClock.elapsedRealtime() - lastQueuedAt.get() < FRAME_INTERVAL_MS) {
+                    droppedCount.incrementAndGet()
+                    reportFrameDiagnostics()
+                    return@setOnImageAvailableListener
+                }
+                lastQueuedAt.set(SystemClock.elapsedRealtime())
                 synchronized(frameLock) {
-                    pendingImage?.close()
-                    pendingImage = image
+                    if (pendingFrame != null) droppedCount.incrementAndGet()
+                    pendingFrame = pixels
                     if (!processingImage) {
                         processingImage = true
                         executor.execute {
                             while (true) {
                                 val next = synchronized(frameLock) {
-                                    val value = pendingImage
-                                    pendingImage = null
+                                    val value = pendingFrame
+                                    pendingFrame = null
                                     if (value == null) processingImage = false
                                     value
                                 } ?: break
@@ -135,7 +183,8 @@ class CaptureService : Service() {
                         }
                     }
                 }
-            }, handler)
+                reportFrameDiagnostics()
+            }, captureHandler)
         }
         if (display == null) display = projection?.createVirtualDisplay(
             "PixelStream", w, h, density, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
@@ -143,6 +192,7 @@ class CaptureService : Service() {
         ) else {
             display!!.resize(w, h, density)
             display!!.setSurface(reader!!.surface)
+        }
         }
     }
 
@@ -152,43 +202,60 @@ class CaptureService : Service() {
         if (w != width || h != height) configureDisplay()
     }
 
-    private fun encode(image: Image) {
+    private fun copyPixels(image: Image, generation: Long): CapturedPixels {
+        val plane = image.planes[0]
+        val source = plane.buffer.duplicate()
+        val bytes = ByteArray(source.remaining())
+        source.get(bytes)
+        val crop = image.cropRect
+        return CapturedPixels(bytes, image.width, image.height, crop.left, crop.top,
+            crop.width(), crop.height(), plane.pixelStride, plane.rowStride, generation)
+    }
+
+    private fun encode(frame: CapturedPixels) {
+        var padded: Bitmap? = null
+        var cropped: Bitmap? = null
+        var output: Bitmap? = null
         try {
-            val plane = image.planes[0]
-            val crop = image.cropRect
-            val pixelStride = plane.pixelStride
-            val rowStride = plane.rowStride
-            val paddedWidth = (rowStride + pixelStride - 1) / pixelStride
-            val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
-            val buffer = plane.buffer
-            buffer.rewind()
-            padded.copyPixelsFromBuffer(buffer)
-            val cropped = Bitmap.createBitmap(padded, crop.left, crop.top, crop.width(), crop.height())
-            val output = if (cropped.width != width || cropped.height != height)
-                Bitmap.createScaledBitmap(cropped, width, height, true) else cropped
+            val paddedWidth = (frame.rowStride + frame.pixelStride - 1) / frame.pixelStride
+            padded = Bitmap.createBitmap(paddedWidth, frame.height, Bitmap.Config.ARGB_8888)
+            padded.copyPixelsFromBuffer(ByteBuffer.wrap(frame.bytes))
+            cropped = Bitmap.createBitmap(padded, frame.cropLeft, frame.cropTop, frame.cropWidth, frame.cropHeight)
+            val targetW: Int
+            val targetH: Int
+            synchronized(readerLock) { targetW = width; targetH = height }
+            output = if (cropped.width != targetW || cropped.height != targetH)
+                Bitmap.createScaledBitmap(cropped, targetW, targetH, true) else cropped
             val started = SystemClock.elapsedRealtimeNanos()
             val bytes = ByteArrayOutputStream().use { stream ->
-                output.compress(Bitmap.CompressFormat.JPEG, 80, stream)
+                output!!.compress(Bitmap.CompressFormat.JPEG, 80, stream)
                 stream.toByteArray()
             }
             encodeMillis = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000
-            latest.publish(bytes)
-            lastCapture.set(SystemClock.elapsedRealtime())
-            publishStats()
-            if (output !== cropped) output.recycle()
-            if (cropped !== padded) cropped.recycle()
-            padded.recycle()
+            val isCurrent = synchronized(readerLock) { sessionActive && frame.generation == captureGeneration }
+            if (isCurrent) {
+                latest.publish(bytes)
+                lastCapture.set(SystemClock.elapsedRealtime())
+                encodedCount.incrementAndGet()
+                publishStats()
+            } else droppedCount.incrementAndGet()
         } catch (e: Exception) {
             // A transient invalid frame after rotation is discarded; next latest image wins.
             logWarning("Frame capture or JPEG encoding failed", e)
-        } finally { image.close() }
+            droppedCount.incrementAndGet()
+        } finally {
+            if (output != null && output !== cropped) output?.recycle()
+            if (cropped != null && cropped !== padded) cropped?.recycle()
+            padded?.recycle()
+            reportFrameDiagnostics()
+        }
     }
 
     private fun registerNetwork() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: Network) { bindServer(cm, network) }
-            override fun onLost(network: Network) { stopSession() }
+            override fun onLost(network: Network) { stopSession("Wi-Fi network lost") }
         }
         networkCallback = callback
         cm.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback)
@@ -210,18 +277,22 @@ class CaptureService : Service() {
                 .also { it.start(socket) }
             getSharedPreferences("session", MODE_PRIVATE).edit().putString("url", streamUrl()).putBoolean("active", true).apply()
             refreshNotification()
-        } catch (e: Exception) { logError("HTTP server startup failed", e); stopSession() }
+        } catch (e: Exception) { logError("HTTP server startup failed", e); stopSession("HTTP server startup failed") }
     }
 
     @Synchronized private fun onServed(bytes: Int) {
         servedFrames++
         servedBytes += bytes
+        servedCount.incrementAndGet()
         publishStats()
+        reportFrameDiagnostics()
     }
 
     @Synchronized private fun publishStats() {
         val now = SystemClock.elapsedRealtime()
         val elapsed = (now - statsAt).coerceAtLeast(1)
+        if (now - lastStatsWriteAt.get() < STATS_WRITE_INTERVAL_MS && elapsed < 5000) return
+        lastStatsWriteAt.set(now)
         getSharedPreferences("session", MODE_PRIVATE).edit()
             .putString("stats", "Encode ${encodeMillis} ms • served %.1f FPS • %.0f KB/s".format(
                 servedFrames * 1000.0 / elapsed, servedBytes * 1000.0 / elapsed / 1024.0
@@ -234,13 +305,13 @@ class CaptureService : Service() {
         override fun run() {
             if (projection == null) return
             val now = SystemClock.elapsedRealtime()
-            if (SessionLifecycle.shouldStop(now - startedAt, now - lastRequest, GRACE_MS, IDLE_MS)) stopSession()
+            if (SessionLifecycle.shouldStop(now - startedAt, now - lastRequest, GRACE_MS, IDLE_MS)) stopSession("no authenticated frame requests before grace/idle timeout")
             else handler.postDelayed(this, 2000)
         }
     }
 
     private val projectionCallback = object : MediaProjection.Callback() {
-        override fun onStop() { stopSession() }
+        override fun onStop() { stopSession("MediaProjection stopped") }
     }
 
     private fun notification(text: String): Notification {
@@ -274,25 +345,42 @@ class CaptureService : Service() {
         try { Log.e(TAG, message, error) } catch (_: RuntimeException) {}
     }
 
-    private fun stopSession() {
-        if (projection == null && http == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
+    @Synchronized private fun stopSession(reason: String) {
+        if (!terminationLogged) {
+            try { Log.i(TAG, "Session termination: $reason") } catch (_: RuntimeException) {}
+            terminationLogged = true
+        }
+        if (!sessionActive && projection == null && http == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
+        sessionActive = false
         handler.removeCallbacks(inactivityCheck)
         orientation?.disable(); orientation = null
         try { networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } } catch (_: Exception) {}
         networkCallback = null
         http?.close(); http = null
         boundAddress = null
-        display?.release(); display = null
-        reader?.setOnImageAvailableListener(null, null); reader?.close(); reader = null
+        synchronized(readerLock) {
+            captureGeneration++
+            display?.release(); display = null
+            reader?.setOnImageAvailableListener(null, null); reader?.close(); reader = null
+        }
         projection?.unregisterCallback(projectionCallback); projection?.stop(); projection = null
         latest.clear()
         getSharedPreferences("session", MODE_PRIVATE).edit().remove("url").putBoolean("active", false).apply()
-        synchronized(frameLock) { pendingImage?.close(); pendingImage = null }
+        synchronized(frameLock) { pendingFrame = null }
         executor.shutdownNow()
+        captureThread?.quitSafely(); captureThread = null; captureHandler = null
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
-    override fun onDestroy() { stopSession(); super.onDestroy() }
+    override fun onDestroy() { stopSession("Android service destroyed"); super.onDestroy() }
+
+    private fun reportFrameDiagnostics() {
+        val now = SystemClock.elapsedRealtime()
+        val previous = lastDiagnosticsAt.get()
+        if (now - previous < DIAGNOSTICS_INTERVAL_MS || !lastDiagnosticsAt.compareAndSet(previous, now)) return
+        try { Log.i(TAG, "Frames captured=${capturedCount.get()} encoded=${encodedCount.get()} dropped=${droppedCount.get()} served=${servedCount.get()}") }
+        catch (_: RuntimeException) {}
+    }
 
     companion object {
         private const val TAG = "PixelStreamCapture"
@@ -305,5 +393,7 @@ class CaptureService : Service() {
         private const val GRACE_MS = 120_000L
         private const val IDLE_MS = 15_000L
         private const val FRAME_INTERVAL_MS = 1000L / 15L
+        private const val DIAGNOSTICS_INTERVAL_MS = 5000L
+        private const val STATS_WRITE_INTERVAL_MS = 5000L
     }
 }
