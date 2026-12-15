@@ -66,6 +66,29 @@ class ReceiverLaunchContractTests(unittest.TestCase):
         self.assertIn('Instr(1, authority, "@") > 0', validate)
         self.assertIn("IsFramebufferUrl(candidate)", resolve)
 
+    def test_authenticated_stream_endpoint_has_separate_types_and_diagnostics(self):
+        stream = SCENE.split('if kind = "STREAM"', 1)[1].split(
+            "sub onApprovalSelected", 1
+        )[0]
+        validator = SCENE.split("function IsAuthenticatedFramebufferUrl", 1)[1].split(
+            "sub stopControlledSession", 1
+        )[0]
+        self.assertIn('urlType <> "String" and urlType <> "roString"', stream)
+        self.assertIn("Len(url) = 0 or Len(url) > 2048", stream)
+        for reason in (
+            "scheme", "path", "authority", "port", "IPv4",
+            "token presence", "token length", "token encoding",
+        ):
+            self.assertIn(f"reason={reason}", validator)
+        self.assertNotIn('print "PixelStream control: authenticated endpoint rejected reason=" + url', validator)
+
+    def test_control_error_reason_is_preserved_through_json_encoding(self):
+        send = MAIN.split("function SendControl(", 1)[1].split(
+            "function SendControlLine", 1
+        )[0]
+        self.assertIn("SafeControlReason(reason)", send)
+        self.assertNotIn("Connection was not accepted", send)
+
     def test_launch_request_is_applied_once_for_cold_and_warm_launch(self):
         self.assertIn('m.top.observeField("launchSequence"', SCENE)
         self.assertIn("scene.launchArgs = inputArgs", MAIN)

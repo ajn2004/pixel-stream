@@ -78,9 +78,25 @@ sub onControlInput()
 
     if session <> m.pendingSession then return
     if kind = "STREAM" and m.sessionApproved then
+        if not message.DoesExist("url") then
+            print "PixelStream control: authenticated endpoint rejected reason=missing URL"
+            m.top.controlReply = { type: "ERROR", session: session, reason: "Invalid stream endpoint: missing URL" }
+            return
+        end if
         url = message.url
-        if type(url) <> "String" or Len(url) > 2048 or not IsAuthenticatedFramebufferUrl(url) then
-            m.top.controlReply = { type: "ERROR", session: session, reason: "Invalid stream endpoint" }
+        urlType = type(url)
+        if urlType <> "String" and urlType <> "roString" then
+            print "PixelStream control: authenticated endpoint rejected reason=URL is not text"
+            m.top.controlReply = { type: "ERROR", session: session, reason: "Invalid stream endpoint: URL must be text" }
+            return
+        end if
+        if Len(url) = 0 or Len(url) > 2048 then
+            print "PixelStream control: authenticated endpoint rejected reason=URL length"
+            m.top.controlReply = { type: "ERROR", session: session, reason: "Invalid stream endpoint: URL length" }
+            return
+        end if
+        if not IsAuthenticatedFramebufferUrl(url) then
+            m.top.controlReply = { type: "ERROR", session: session, reason: "Invalid authenticated framebuffer endpoint" }
             return
         end if
         m.sessionActive = true
@@ -135,12 +151,29 @@ sub decideApproval(approved as Boolean, dismissDialog as Boolean)
 end sub
 
 function IsAuthenticatedFramebufferUrl(url as String) as Boolean
-    if Left(url, 7) <> "http://" or not IsFramebufferUrl(url) then return false
+    if Left(url, 7) <> "http://" then
+        print "PixelStream control: authenticated endpoint rejected reason=scheme"
+        return false
+    end if
+    if not IsFramebufferUrl(url) then
+        print "PixelStream control: authenticated endpoint rejected reason=path"
+        return false
+    end if
     remainder = Mid(url, 8)
     slash = Instr(1, remainder, "/")
-    if slash = 0 then return false
+    if slash = 0 then
+        print "PixelStream control: authenticated endpoint rejected reason=authority"
+        return false
+    end if
     authority = Left(remainder, slash - 1)
-    if Right(authority, 5) <> ":8766" or Instr(1, authority, "@") > 0 then return false
+    if authority = "" or Instr(1, authority, "@") > 0 then
+        print "PixelStream control: authenticated endpoint rejected reason=authority"
+        return false
+    end if
+    if Right(authority, 5) <> ":8766" then
+        print "PixelStream control: authenticated endpoint rejected reason=port"
+        return false
+    end if
     host = Left(authority, Len(authority) - 5)
     octetCount = 0
     octet = ""
@@ -148,27 +181,44 @@ function IsAuthenticatedFramebufferUrl(url as String) as Boolean
         character = "."
         if index <= Len(host) then character = Mid(host, index, 1)
         if character = "." then
-            if octet = "" or Len(octet) > 3 or Val(octet) > 255 then return false
+            if octet = "" or Len(octet) > 3 or Val(octet) > 255 then
+                print "PixelStream control: authenticated endpoint rejected reason=IPv4"
+                return false
+            end if
             octetCount = octetCount + 1
             octet = ""
         else if Instr(1, "0123456789", character) > 0 then
             octet = octet + character
         else
+            print "PixelStream control: authenticated endpoint rejected reason=IPv4"
             return false
         end if
     end for
-    if octetCount <> 4 then return false
+    if octetCount <> 4 then
+        print "PixelStream control: authenticated endpoint rejected reason=IPv4"
+        return false
+    end if
     query = Instr(1, url, "?token=")
-    if query = 0 then return false
+    if query = 0 then
+        print "PixelStream control: authenticated endpoint rejected reason=token presence"
+        return false
+    end if
     tokenStart = query + Len("?token=")
     token = Mid(url, tokenStart)
     amp = Instr(1, token, "&")
     if amp > 0 then token = Left(token, amp - 1)
-    if Len(token) <> 48 then return false
+    if Len(token) <> 48 then
+        print "PixelStream control: authenticated endpoint rejected reason=token length"
+        return false
+    end if
     for index = 1 to Len(token)
         character = LCase(Mid(token, index, 1))
-        if Instr(1, "0123456789abcdef", character) = 0 then return false
+        if Instr(1, "0123456789abcdef", character) = 0 then
+            print "PixelStream control: authenticated endpoint rejected reason=token encoding"
+            return false
+        end if
     end for
+    print "PixelStream control: authenticated endpoint validation=accepted"
     return true
 end function
 

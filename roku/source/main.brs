@@ -102,7 +102,9 @@ sub Main(args as Dynamic)
                     connection = connections[socketKey]
                     if kind = "APPROVED" or kind = "DECLINED" or kind = "ERROR" or kind = "BUSY" then
                         reason = ""
-                        if reply.DoesExist("reason") then reason = reply.reason
+                        if reply.DoesExist("reason") then
+                            if type(reply.reason) = "String" or type(reply.reason) = "roString" then reason = reply.reason
+                        end if
                         sent = SendControl(connection.socket, kind, sessionID, reason, "")
                         print "PixelStream control: receiver decision=" + kind + " responseSent=" + BooleanText(sent)
                         if kind <> "APPROVED" or not sent then
@@ -255,9 +257,22 @@ end sub
 function SendControl(socket as Dynamic, kind as String, session as String, reason as String, url as String) as Boolean
     if socket = invalid then return false
     encoded = "{""v"":1,""type"":""" + kind + """,""session"":""" + session + """"
-    if reason <> "" then encoded = encoded + ",""reason"":""Connection was not accepted"""
+    if reason <> "" then encoded = encoded + ",""reason"":""" + SafeControlReason(reason) + """"
     if url <> "" then encoded = encoded + ",""url"":""" + url + """"
     return SendControlLine(socket, encoded + "}" + Chr(10))
+end function
+
+function SafeControlReason(reason as String) as String
+    safe = ""
+    for index = 1 to Len(reason)
+        character = Mid(reason, index, 1)
+        if Instr(1, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 :.,-_", character) > 0 then
+            safe = safe + character
+        end if
+        if Len(safe) >= 160 then exit for
+    end for
+    if safe = "" then return "Receiver rejected the request"
+    return safe
 end function
 
 function SendControlLine(socket as Dynamic, payload as String) as Boolean
