@@ -30,3 +30,4 @@ PixelStream is a local-network-only phone-to-Roku mirroring project.
 ```./gradlew assembleDebug testDebugUnitTest && \
 adb install -r app/build/outputs/apk/debug/app-debug.apk && \
 adb shell am start -n org.pixelstream/.MainActivity```
+at the end of editing the mobile app, build and push the installation to an available device.

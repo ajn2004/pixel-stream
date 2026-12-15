@@ -18,9 +18,8 @@ sub init()
     m.frameB.width = m.screenWidth
     m.frameB.height = m.screenHeight
     m.frameTimer = m.top.findNode("frameTimer")
-    m.approvalDialog = m.top.findNode("approvalDialog")
-    m.approvalDialog.observeField("buttonSelected", "onApprovalSelected")
     m.top.observeField("controlIn", "onControlInput")
+    m.top.observeField("dialog", "onDialogChanged")
     m.frameTimer.observeField("fire", "onFrameTimer")
     m.frameA.observeField("loadStatus", "onFrameLoaded")
     m.frameB.observeField("loadStatus", "onFrameLoaded")
@@ -32,11 +31,32 @@ end sub
 
 sub onControlInput()
     message = m.top.controlIn
-    if message = invalid or type(message) <> "roAssociativeArray" then return
-    if not message.DoesExist("type") or not message.DoesExist("session") then return
+    if message = invalid then
+        print "PixelStream control: onControlInput type=invalid validation=reject"
+        return
+    end if
+    messageType = type(message)
+    kind = "<missing>"
+    if messageType = "roAssociativeArray" and message.DoesExist("type") then
+        rawKind = message.type
+        if type(rawKind) = "String" or type(rawKind) = "roString" then kind = Left(rawKind, 32) else kind = "<non-text>"
+    end if
+    print "PixelStream control: onControlInput messageType=" + messageType + " kind=" + kind
+    if messageType <> "roAssociativeArray" then
+        print "PixelStream control: onControlInput validation=reject reason=message-not-associative-array"
+        return
+    end if
+    if not message.DoesExist("type") or not message.DoesExist("session") then
+        print "PixelStream control: onControlInput validation=reject reason=missing-field"
+        return
+    end if
     kind = message.type
     session = message.session
-    if type(kind) <> "String" or type(session) <> "String" or Len(session) > 64 then return
+    if (type(kind) <> "String" and type(kind) <> "roString") or (type(session) <> "String" and type(session) <> "roString") or Len(session) > 64 then
+        print "PixelStream control: onControlInput validation=reject reason=invalid-type-or-session-length"
+        return
+    end if
+    print "PixelStream control: onControlInput validation=accepted"
 
     if kind = "CONNECT" then
         if m.approvalPending or m.sessionActive then
@@ -46,11 +66,13 @@ sub onControlInput()
         m.pendingSession = session
         m.approvalPending = true
         m.status.text = "Incoming PixelStream connection"
+        m.approvalDialog = CreateObject("roSGNode", "StandardMessageDialog")
         m.approvalDialog.title = "Allow screen mirroring?"
-        m.approvalDialog.message = "An Android device wants to mirror its screen to this Roku."
+        m.approvalDialog.message = ["An Android device wants to mirror its screen to this Roku."]
         m.approvalDialog.buttons = ["Allow Once", "Decline"]
-        m.approvalDialog.focusButton = 0
+        m.approvalDialog.observeField("buttonSelected", "onApprovalSelected")
         m.top.dialog = m.approvalDialog
+        print "PixelStream control: approval dialog shown; Allow Once focused"
         return
     end if
 
@@ -73,21 +95,36 @@ end sub
 
 sub onApprovalSelected()
     if not m.approvalPending then return
-    m.approvalDialog.close = true
+    selected = m.approvalDialog.buttonSelected
+    print "PixelStream control: approval buttonSelected=" + selected.ToStr()
     m.top.dialog = invalid
-    if m.approvalDialog.buttonSelected = 0 then
+    if selected = 0 then
         m.sessionApproved = true
+        m.approvalPending = false
         m.status.text = "Approved — waiting for Android screen capture"
         m.top.controlReply = { type: "APPROVED", session: m.pendingSession }
         print "PixelStream control: connection approved"
     else
-        m.top.controlReply = { type: "DECLINED", session: m.pendingSession }
-        m.approvalPending = false
-        m.sessionApproved = false
-        m.pendingSession = ""
-        m.status.text = "PixelStream: ready to connect"
-        print "PixelStream control: connection declined"
+        declineApproval()
     end if
+end sub
+
+sub onDialogChanged()
+    if m.approvalPending and m.top.dialog = invalid then
+        print "PixelStream control: approval dialog dismissed without a selection"
+        declineApproval()
+    end if
+end sub
+
+sub declineApproval()
+    if not m.approvalPending then return
+    session = m.pendingSession
+    m.approvalPending = false
+    m.sessionApproved = false
+    m.pendingSession = ""
+    m.status.text = "PixelStream: ready to connect"
+    m.top.controlReply = { type: "DECLINED", session: session }
+    print "PixelStream control: connection declined"
 end sub
 
 function IsAuthenticatedFramebufferUrl(url as String) as Boolean
@@ -130,7 +167,6 @@ end function
 
 sub stopControlledSession(disconnected as Boolean)
     if m.approvalPending then
-        m.approvalDialog.close = true
         m.top.dialog = invalid
     end if
     m.frameTimer.control = "stop"
@@ -167,6 +203,10 @@ sub onLaunchRequest()
     if result.error <> "" then
         m.status.text = result.error
         print "PixelStream launch diagnostic: " + result.error
+        return
+    end if
+    if result.mode = "none" then
+        m.status.text = "PixelStream: ready to connect"
         return
     end if
     print "PixelStream validated stream URL: " + RedactFrameUri(result.url)
@@ -212,11 +252,13 @@ function ResolveLaunch(args as Dynamic) as Object
     end if
     if not hasCandidate then
         fallback = ""
-        ' A manual fallback may be substituted during packaging by deploy_roku.sh.
+        ' Packaged fallbacks are development-only and require an explicit dev launch.
+        ' deploy_roku.sh may replace the empty literal above during packaging.
+        if args = invalid or not args.DoesExist("dev") or args.dev <> "true" then fallback = ""
         candidate = fallback
     end if
     if candidate = "" and not hasCandidate then
-        result.error = "No stream URL. Supply url, streamUrl, or contentId, or configure a fallback."
+        result.mode = "none"
         return result
     end if
 
@@ -407,6 +449,12 @@ sub onFrameIntervalChanged()
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
+    if press and key = "back" and m.approvalPending then
+        print "PixelStream control: approval cancelled with Back"
+        declineApproval()
+        m.top.dialog = invalid
+        return true
+    end if
     if press and (key = "back" or key = "home") then
         if m.sessionActive then
             stopControlledSession(false)

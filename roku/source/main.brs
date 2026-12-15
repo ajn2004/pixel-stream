@@ -61,6 +61,15 @@ sub Main(args as Dynamic)
                         if reply.DoesExist("reason") then reason = reply.reason
                         SendControl(connection.socket, kind, sessionID, reason, "")
                         print "PixelStream control: receiver decision=" + kind
+                        if kind <> "APPROVED" then
+                            connection.socket.Close()
+                            connections.Delete(sessionSocketID.ToStr())
+                            scene.controlIn = { type: "DISCONNECT", session: sessionID }
+                            sessionSocketID = invalid
+                            candidateID = invalid
+                            sessionID = ""
+                            awaitingStart = false
+                        end if
                     else if kind = "STARTED" then
                         SendControl(connection.socket, "STARTED", sessionID, "", "")
                         awaitingStart = false
@@ -131,7 +140,7 @@ sub Main(args as Dynamic)
                                             end if
                                         else if requestType = "CONNECT" and changedID = candidateID and sessionSocketID = invalid then
                                             requestSession = ""
-                                            if request.DoesExist("session") and type(request.session) = "String" then requestSession = request.session
+                                            if request.DoesExist("session") and (type(request.session) = "String" or type(request.session) = "roString") then requestSession = request.session
                                             if IsSafeSessionId(requestSession) then
                                                 sessionID = requestSession
                                                 sessionSocketID = changedID
@@ -150,15 +159,15 @@ sub Main(args as Dynamic)
                                         else if requestType = "STREAM" and changedID = sessionSocketID then
                                             requestSession = ""
                                             streamUrl = ""
-                                            if request.DoesExist("session") and type(request.session) = "String" then requestSession = request.session
-                                            if request.DoesExist("url") and type(request.url) = "String" then streamUrl = request.url
+                                            if request.DoesExist("session") and (type(request.session) = "String" or type(request.session) = "roString") then requestSession = request.session
+                                            if request.DoesExist("url") and (type(request.url) = "String" or type(request.url) = "roString") then streamUrl = request.url
                                             if requestSession = sessionID and Len(streamUrl) <= 2048 and Instr(1, streamUrl, Chr(34)) = 0 then
                                                 scene.controlIn = { type: "STREAM", session: sessionID, url: streamUrl }
                                                 print "PixelStream control: authenticated stream URL received (redacted)"
                                             end if
                                         else if requestType = "STOP" and changedID = sessionSocketID then
                                             requestSession = ""
-                                            if request.DoesExist("session") and type(request.session) = "String" then requestSession = request.session
+                                            if request.DoesExist("session") and (type(request.session) = "String" or type(request.session) = "roString") then requestSession = request.session
                                             if requestSession = sessionID then
                                                 scene.controlIn = { type: "STOP", session: sessionID }
                                                 print "PixelStream control: Android requested stop"
@@ -176,12 +185,13 @@ sub Main(args as Dynamic)
         end if
         if awaitingStart and sessionSocketID <> invalid and approvalTimer.TotalMilliseconds() > 120000 then
             print "PixelStream control: approval/session negotiation timed out"
-            scene.controlIn = { type: "DISCONNECT", session: sessionID }
             key = sessionSocketID.ToStr()
             if connections.DoesExist(key) then
+                SendControl(connections[key].socket, "ERROR", sessionID, "Approval timed out", "")
                 connections[key].socket.Close()
                 connections.Delete(key)
             end if
+            scene.controlIn = { type: "DISCONNECT", session: sessionID }
             sessionSocketID = invalid
             candidateID = invalid
             sessionID = ""
