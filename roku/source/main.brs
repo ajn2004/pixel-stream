@@ -4,7 +4,6 @@ sub Main(args as Dynamic)
     screen.SetMessagePort(port)
     input = CreateObject("roInput")
     input.SetMessagePort(port)
-    input.EnableInput(true)
     scene = screen.CreateScene("MainScene")
     scene.launchArgs = SafeLaunchArgs(args)
     scene.launchSequence = 1
@@ -13,7 +12,7 @@ sub Main(args as Dynamic)
     while true
         msg = wait(0, port)
         if type(msg) = "roSGScreenEvent" and msg.isScreenClosed() then return
-        if type(msg) = "roInputEvent" then
+        if type(msg) = "roInputEvent" and msg.IsInput() then
             inputArgs = msg.GetInfo()
             if type(inputArgs) = "roAssociativeArray" then
                 DebugLaunchArgs(inputArgs)

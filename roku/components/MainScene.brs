@@ -201,7 +201,8 @@ sub requestFrame()
     if m.frameOutstanding then return
     m.frameSeq = m.frameSeq + 1
     m.frameTarget = m.frameA
-    if m.frameA.visible then m.frameTarget = m.frameB
+    m.frameTargetIsA = not m.frameA.visible
+    if not m.frameTargetIsA then m.frameTarget = m.frameB
     m.frameOutstanding = true
     m.frameRequestStarted = CreateObject("roTimespan")
     m.frameRequestStarted.Mark()
@@ -224,8 +225,8 @@ sub onFrameLoaded()
     if not m.frameOutstanding then return
     if m.verboseFrame then print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + " uri=" + RedactFrameUri(m.frameTarget.uri) + " sequence=" + m.frameSeq.ToStr()
     if m.frameTarget.loadStatus = "ready" then
-        m.frameA.visible = m.frameTarget.isSameNode(m.frameA)
-        m.frameB.visible = m.frameTarget.isSameNode(m.frameB)
+        m.frameA.visible = m.frameTargetIsA
+        m.frameB.visible = not m.frameTargetIsA
         m.frameOutstanding = false
         m.frameRetries = 0
         m.frameDisplayed = m.frameDisplayed + 1
