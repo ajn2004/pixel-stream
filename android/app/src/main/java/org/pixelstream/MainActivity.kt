@@ -33,8 +33,6 @@ class MainActivity : Activity() {
     private val receivers = linkedMapOf<String, Receiver>()
     private var selectedReceiver: Receiver? = null
     private var connectionStatus = "Stopped"
-    private var streamHandoffPending = false
-    private var streamReadyDeadline = 0L
     private val uiHandler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() { render(); uiHandler.postDelayed(this, 1000) }
@@ -196,7 +194,6 @@ class MainActivity : Activity() {
         stopService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
         getSharedPreferences("session", MODE_PRIVATE).edit()
             .remove("url").putBoolean("active", false).putBoolean("ready", false).apply()
-        streamHandoffPending = false
         connectionStatus = "Connecting"
         render()
         Log.i("PixelStreamControl", "stage=connecting host=${receiver.host} port=${receiver.controlPort}")
@@ -220,7 +217,6 @@ class MainActivity : Activity() {
                     connectionStatus = "Connection Failed: $reason"
                     status.text = connectionStatus
                     getSharedPreferences("session", MODE_PRIVATE).edit().putBoolean("ready", false).apply()
-                    streamHandoffPending = false
                 }
             }
         })
@@ -286,8 +282,6 @@ class MainActivity : Activity() {
         if (requestCode == REQUEST_CAPTURE && resultCode == RESULT_OK && data != null) {
             connectionStatus = "Starting Stream"
             status.text = connectionStatus
-            streamHandoffPending = true
-            streamReadyDeadline = SystemClock.elapsedRealtime() + STREAM_READY_TIMEOUT_MS
             getSharedPreferences("session", MODE_PRIVATE).edit().putBoolean("ready", false).apply()
             Log.i("PixelStreamControl", "stage=starting_capture_service")
             val intent = Intent(this, CaptureService::class.java)
@@ -314,29 +308,6 @@ class MainActivity : Activity() {
             ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress else null
         val prefs = getSharedPreferences("session", MODE_PRIVATE)
         val active = prefs.getBoolean("active", false)
-        val ready = prefs.getBoolean("ready", false)
-        if (streamHandoffPending && SystemClock.elapsedRealtime() >= streamReadyDeadline) {
-            streamHandoffPending = false
-            ReceiverControl.instance.stop("framebuffer endpoint readiness timeout")
-            stopService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
-            connectionStatus = "Connection Failed: framebuffer endpoint did not become ready"
-            Log.w("PixelStreamControl", "stage=framebuffer_endpoint_timeout")
-        }
-        if (streamHandoffPending && ready) {
-            val streamUrl = prefs.getString("url", null)
-            if (!streamUrl.isNullOrBlank()) {
-                try {
-                    Log.i("PixelStreamControl", "stage=framebuffer_endpoint_ready")
-                    ReceiverControl.instance.sendStream(streamUrl)
-                    streamHandoffPending = false
-                    Log.i("PixelStreamControl", "stage=stream_url_handed_off")
-                } catch (e: Exception) {
-                    streamHandoffPending = false
-                    connectionStatus = "Connection Failed: ${e.message ?: "session handoff failed"}"
-                    stopService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
-                }
-            }
-        }
         if (!active && connectionStatus == "Streaming") connectionStatus = "Connection Failed: capture service stopped"
         else if (address == null && !active && connectionStatus == "Stopped") connectionStatus = "Connect to Wi-Fi to stream"
         status.text = connectionStatus
@@ -347,6 +318,5 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_CAPTURE = 4201
         private const val NOTIFICATION_PERMISSION = 4202
-        private const val STREAM_READY_TIMEOUT_MS = 45_000L
     }
 }

@@ -56,7 +56,7 @@ class CaptureService : Service() {
     private var capturedWidth = 0
     private var capturedHeight = 0
     private var token = ""
-    private var controlSession: String? = null
+    @Volatile private var controlSession: String? = null
     private var boundAddress: Inet4Address? = null
     private var encodeMillis = 0L
     private var jpegQuality = 80
@@ -320,6 +320,7 @@ class CaptureService : Service() {
                     getSharedPreferences("session", MODE_PRIVATE).edit()
                         .putString("url", endpoint).putBoolean("active", true).putBoolean("ready", true).apply()
                     Log.i(TAG, "Authenticated framebuffer endpoint is ready")
+                    handoffStreamWhenReady(endpoint)
                 }
                 publishStats()
             } else droppedCount.incrementAndGet()
@@ -445,6 +446,46 @@ class CaptureService : Service() {
     private fun streamUrl(): String {
         val ip = boundAddress?.hostAddress ?: return ""
         return "http://$ip:$PORT/frame.jpg?token=$token"
+    }
+
+    /**
+     * The foreground service owns the endpoint-ready transition, so STREAM
+     * delivery continues even if the Activity is paused or destroyed.
+     */
+    private fun handoffStreamWhenReady(endpoint: String) {
+        val expectedSession = controlSession ?: return // Developer-only capture remains independent.
+        Log.i(TAG, "Framebuffer endpoint ready; scheduling STREAM handoff")
+        val scheduled = ReceiverControl.instance.sendStream(endpoint) { result ->
+            handler.post {
+                if (!sessionActive || controlSession != expectedSession) return@post
+                result.fold(
+                    onSuccess = {
+                        Log.i(TAG, "Roku acknowledged STREAM handoff with STARTED")
+                    },
+                    onFailure = { error ->
+                        logCredentialSafeException("STREAM handoff failed", error)
+                        stopSession("STREAM handoff failed")
+                    },
+                )
+            }
+        }
+        if (!scheduled) {
+            handler.post {
+                if (sessionActive && controlSession == expectedSession) {
+                    val error = IllegalStateException("STREAM handoff was already in flight or the control session was unavailable")
+                    logCredentialSafeException("STREAM handoff could not be scheduled", error)
+                    stopSession("STREAM handoff could not be scheduled")
+                }
+            }
+        }
+    }
+
+    private fun logCredentialSafeException(message: String, error: Throwable) {
+        // Throwable messages can contain URLs/tokens, so emit class and frames only.
+        val cause = error.cause ?: error
+        val trace = cause.stackTrace.joinToString("\n") { "\tat $it" }
+        try { Log.e(TAG, "$message exceptionClass=${cause.javaClass.name}\n$trace") }
+        catch (_: RuntimeException) {}
     }
 
     private fun logWarning(message: String, error: Exception) {
