@@ -24,3 +24,9 @@ PixelStream is a local-network-only phone-to-Roku mirroring project.
 - This repo is using JJ version control
 - Always add a description explaining what changes have been made
 - Unless told otherwise, move the main bookmark to the current change at the end of an edit and run `jj git push` to push main to the repo
+
+# Mobile Development
+- To build, install, and launch this project with a connected device use
+```./gradlew assembleDebug testDebugUnitTest && \
+adb install -r app/build/outputs/apk/debug/app-debug.apk && \
+adb shell am start -n org.pixelstream/.MainActivity```

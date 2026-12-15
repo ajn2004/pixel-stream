@@ -19,6 +19,7 @@ import android.net.NetworkRequest
 import android.os.*
 import android.view.OrientationEventListener
 import android.view.WindowManager
+import android.util.Log
 import java.io.ByteArrayOutputStream
 import java.net.Inet4Address
 import java.net.ServerSocket
@@ -85,7 +86,7 @@ class CaptureService : Service() {
             }.also { it.enable() }
             handler.post(inactivityCheck)
             refreshNotification()
-        } catch (_: Exception) { stopSession() }
+        } catch (e: Exception) { logError("Capture session startup failed", e); stopSession() }
         return START_NOT_STICKY
     }
 
@@ -177,8 +178,9 @@ class CaptureService : Service() {
             if (output !== cropped) output.recycle()
             if (cropped !== padded) cropped.recycle()
             padded.recycle()
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             // A transient invalid frame after rotation is discarded; next latest image wins.
+            logWarning("Frame capture or JPEG encoding failed", e)
         } finally { image.close() }
     }
 
@@ -208,7 +210,7 @@ class CaptureService : Service() {
                 .also { it.start(socket) }
             getSharedPreferences("session", MODE_PRIVATE).edit().putString("url", streamUrl()).putBoolean("active", true).apply()
             refreshNotification()
-        } catch (_: Exception) { stopSession() }
+        } catch (e: Exception) { logError("HTTP server startup failed", e); stopSession() }
     }
 
     @Synchronized private fun onServed(bytes: Int) {
@@ -265,6 +267,13 @@ class CaptureService : Service() {
         return "http://$ip:$PORT/frame.jpg?token=$token"
     }
 
+    private fun logWarning(message: String, error: Exception) {
+        try { Log.w(TAG, message, error) } catch (_: RuntimeException) {}
+    }
+    private fun logError(message: String, error: Exception) {
+        try { Log.e(TAG, message, error) } catch (_: RuntimeException) {}
+    }
+
     private fun stopSession() {
         if (projection == null && http == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
         handler.removeCallbacks(inactivityCheck)
@@ -286,13 +295,14 @@ class CaptureService : Service() {
     override fun onDestroy() { stopSession(); super.onDestroy() }
 
     companion object {
+        private const val TAG = "PixelStreamCapture"
         const val ACTION_STOP = "org.pixelstream.STOP"
         const val EXTRA_RESULT = "resultCode"
         const val EXTRA_DATA = "projectionData"
         const val PORT = 8766
         private const val NOTIFICATION_ID = 8766
         private const val CHANNEL = "pixelstream_capture"
-        private const val GRACE_MS = 20_000L
+        private const val GRACE_MS = 120_000L
         private const val IDLE_MS = 15_000L
         private const val FRAME_INTERVAL_MS = 1000L / 15L
     }

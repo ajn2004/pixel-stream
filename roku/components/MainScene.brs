@@ -24,6 +24,8 @@ sub onLaunchRequest()
         print "PixelStream launch diagnostic: " + result.error
         return
     end if
+    print "PixelStream validated stream URL: " + RedactFrameUri(result.url)
+    print "PixelStream selected playback mode: " + result.mode
     play(result.url, result.mode)
 end sub
 
@@ -179,13 +181,13 @@ sub requestFrame()
     if Instr(1, requestUrl, "?") > 0 then separator = "&"
     if Right(requestUrl, 1) = "?" or Right(requestUrl, 1) = "&" then separator = ""
     requestUrl = requestUrl + separator + "seq=" + m.frameSeq.ToStr() + fragment
-    if m.debugFrame then print "PixelStream Poster URI: " + RedactFrameUri(requestUrl) + " sequence=" + m.frameSeq.ToStr()
+    print "PixelStream Poster request: " + RedactFrameUri(requestUrl) + " sequence=" + m.frameSeq.ToStr()
     m.frameTarget.uri = requestUrl
 end sub
 
 sub onFrameLoaded()
     if not m.frameOutstanding then return
-    if m.debugFrame then print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + " uri=" + RedactFrameUri(m.frameTarget.uri) + " sequence=" + m.frameSeq.ToStr()
+    print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + " uri=" + RedactFrameUri(m.frameTarget.uri) + " sequence=" + m.frameSeq.ToStr()
     if m.frameTarget.loadStatus = "ready" then
         m.frameA.visible = m.frameTarget.isSameNode(m.frameA)
         m.frameB.visible = m.frameTarget.isSameNode(m.frameB)

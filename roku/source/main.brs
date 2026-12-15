@@ -32,9 +32,8 @@ end function
 ' Only print key names; never print launch values, URLs, credentials, or tokens.
 sub DebugLaunchArgs(args as Object)
     if not args.DoesExist("dev") or args.dev <> "true" then return
-    keys = args.GetKeys()
     summary = ""
-    for each key in keys
+    for each key in args
         if summary <> "" then summary = summary + ","
         summary = summary + key + "=<redacted>"
     end for
