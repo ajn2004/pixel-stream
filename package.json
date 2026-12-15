@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "scripts": {
+    "check:roku": "bsc --create-package=false --copy-to-staging=false"
+  },
+  "devDependencies": {
+    "brighterscript": "0.73.9"
+  }
+}

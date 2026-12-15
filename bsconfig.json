@@ -1,0 +1,8 @@
+{
+  "rootDir": "roku",
+  "outDir": ".roku-check",
+  "sourceDirs": [
+    "source",
+    "components"
+  ]
+}

@@ -5,6 +5,8 @@
 *.local
 
 # Generated packages and stream content
+node_modules/
+out/
 *.zip
 *.ts
 *.m3u8

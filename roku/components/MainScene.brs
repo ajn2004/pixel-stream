@@ -179,23 +179,16 @@ sub requestFrame()
     if Instr(1, requestUrl, "?") > 0 then separator = "&"
     if Right(requestUrl, 1) = "?" or Right(requestUrl, 1) = "&" then separator = ""
     requestUrl = requestUrl + separator + "seq=" + m.frameSeq.ToStr() + fragment
-    if m.debugFrame then
-        print "PixelStream Poster URI: " + RedactFrameUri(requestUrl) + _
-            " sequence=" + m.frameSeq.ToStr()
-    end if
+    if m.debugFrame then print "PixelStream Poster URI: " + RedactFrameUri(requestUrl) + " sequence=" + m.frameSeq.ToStr()
     m.frameTarget.uri = requestUrl
 end sub
 
 sub onFrameLoaded()
     if not m.frameOutstanding then return
-    if m.debugFrame then
-        print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + _
-            " uri=" + RedactFrameUri(m.frameTarget.uri) + _
-            " sequence=" + m.frameSeq.ToStr()
-    end if
+    if m.debugFrame then print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + " uri=" + RedactFrameUri(m.frameTarget.uri) + " sequence=" + m.frameSeq.ToStr()
     if m.frameTarget.loadStatus = "ready" then
-        m.frameA.visible = (m.frameTarget = m.frameA)
-        m.frameB.visible = (m.frameTarget = m.frameB)
+        m.frameA.visible = m.frameTarget.isSameNode(m.frameA)
+        m.frameB.visible = m.frameTarget.isSameNode(m.frameB)
         m.frameOutstanding = false
         m.frameDisplayed = m.frameDisplayed + 1
         elapsed = m.frameStarted.TotalMilliseconds()
