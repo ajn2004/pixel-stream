@@ -12,3 +12,8 @@ PixelStream is a local-network-only phone-to-Roku mirroring project.
   mechanism.
 - Validate and bound any externally supplied launch data. Do not log secrets.
 - Keep documentation explicit about what has and has not been tested on a Roku.
+
+# Version Control
+- This repo is using JJ version control
+- Always add a description explaining what changes have been made
+- Unless told otherwise, move the main bookmark to the current change at the end of an edit and run `jj git push` to push main to the repo

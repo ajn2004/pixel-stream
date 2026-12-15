@@ -7,16 +7,45 @@ and HLS playback. There is no Android app yet.
 
 ## Milestone 0 setup
 
-Requirements: Linux, Python 3, `zip`, `curl`, and FFmpeg (with `libx264` and
-HLS support); a Roku on the same LAN with developer mode enabled for sideloading.
+Requirements: Linux, Python 3, `zip`, `curl`, and FFmpeg with `libx264`, HLS,
+and `drawtext`; a physical Roku on the same LAN with developer mode enabled.
 
-1. Discover Roku devices: `python3 tools/discover.py --timeout 3`
-2. Set `ROKU_DEV_TARGET` to the Roku IP and `ROKU_DEV_PASSWORD` to the
-   developer-mode password. Run `tools/deploy_roku.sh`. The script prompts for
-   the password if not supplied; avoid putting credentials in shell history.
-3. Run `tools/test_stream.sh`. It starts a bounded-duration local HTTP server
-   and prints the HLS URL. Launch PixelStream on the Roku and enter that URL if
-   no launch URL is supplied.
+### Physical-device test (two terminals)
+
+1. On the Roku, enable **Settings > System > Advanced system settings >
+   Developer options** (developer mode), set its password, and note its LAN IP.
+   The Roku and workstation must be on the same non-client-isolated network.
+2. On the workstation, run `python3 tools/discover.py --timeout 3`. Confirm the
+   discovered location/IP matches the Roku. If not, check multicast routing,
+   firewall, and Wi-Fi client isolation.
+3. In terminal A, start the live test stream:
+   `PIXELSTREAM_DURATION=300 tools/test_stream.sh`.
+   Copy its printed `http://<workstation-LAN-IP>:8765/stream.m3u8` URL. Keep
+   this command running. For firewall guidance, permit inbound TCP 8765 on the
+   workstation's private LAN interface.
+4. In terminal B, install the receiver with that stream URL configured as its
+   manual fallback:
+   ```sh
+   export ROKU_DEV_TARGET=192.168.1.50   # replace with discovered Roku IP
+   export PIXELSTREAM_FALLBACK_URL=http://192.168.1.20:8765/stream.m3u8
+   tools/deploy_roku.sh
+   ```
+   The script prompts for the developer password and verifies the installer's
+   response contains a success message. The fallback URL is compiled into this
+   test package. **The receiver has no URL-entry interface.**
+5. On the Roku, use the physical remote to select the PixelStream tile if it
+   did not launch after installation. Confirm the timestamped picture moves.
+   Press Back/Home to stop/leave playback. In terminal A, Ctrl-C stops both
+   FFmpeg and the HTTP server.
+6. Record Roku model/software version, workstation OS, network topology, and
+   observed playback/latency. For latency measurement, follow
+   [the measurement method](docs/architecture.md#latency-measurement).
+
+To investigate DIAL separately, run
+`python3 tools/probe_dial.py --app PixelStream` to inspect DIAL app discovery
+and app-resource lookup. `--launch` makes an explicit **bare** DIAL launch
+attempt with no launch URL. It is an experimental probe, not a production
+mobile mechanism; the result is device/app-specific.
 
 The deployment script packages and uploads the app using the Roku developer
 installer. Roku's documented DIAL behavior does not establish that a custom
@@ -28,6 +57,8 @@ and the [manual integration checklist](docs/architecture.md#manual-integration-c
 
 ## Test status
 
-Run parser tests with `python3 -m unittest discover -s tests -v`. Discovery
-requires a multicast-capable LAN; sideloading and video playback require a real
-Roku. No physical Roku is presumed available or tested in this repository.
+Run all workstation tests with `python3 -m unittest discover -s tests -v`.
+The HLS integration test requires FFmpeg/libx264 and a locally bindable port;
+it checks that the served media sequence advances while FFmpeg and HTTP server
+are running. SSDP discovery, DIAL, sideloading, and actual Roku playback require
+the relevant LAN/device and are not replaced by those automated tests.

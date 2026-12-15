@@ -8,7 +8,7 @@ sub Main(args as Dynamic)
 
     while true
         msg = wait(0, port)
-        if type(msg) = " roSGScreenEvent" and msg.isScreenClosed() then
+        if type(msg) = "roSGScreenEvent" and msg.isScreenClosed() then
             return
         end if
     end while

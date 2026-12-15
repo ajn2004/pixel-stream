@@ -45,6 +45,12 @@ The receiver uses a native SceneGraph `Video` node with `ContentNode` fields
 the Roku must be able to route to the workstation IP and port. No TLS, session
 token, or audio is provided by this milestone.
 
+`tools/probe_dial.py` sends DIAL SSDP M-SEARCH requests, reads the advertised
+Application-URL, and requests the specified app resource. With the explicit
+`--launch` option it also makes a bare POST without parameters. It does not
+pretend that a sideloaded app is a supported DIAL target, nor does it test
+arbitrary session parameter delivery.
+
 ## Primary references
 
 - [Roku External Control Protocol, SSDP, DIAL, ECP deep linking](https://developer.roku.com/docs/developer-program/discovery/external-control-api.md)

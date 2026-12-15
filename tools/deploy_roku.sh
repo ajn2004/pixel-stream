@@ -38,8 +38,23 @@ path.write_text(text)
 PY
 (cd "$TMP" && zip -qr "$TMP/pixelstream.zip" .)
 echo "Uploading receiver package to $ROKU_DEV_TARGET ..."
-curl --fail --silent --show-error --user "rokudev:${ROKU_DEV_PASSWORD}" \
+if ! RESPONSE="$(curl --digest --user "rokudev:${ROKU_DEV_PASSWORD}" \
+  --silent --show-error --connect-timeout 5 \
   -F "mysubmit=Install" -F "archive=@${TMP}/pixelstream.zip" \
-  "http://${ROKU_DEV_TARGET}/plugin_install"
-echo
-echo "Sideload request complete. Confirm app launch in Roku browser/dev installer."
+  -w $'\n__HTTP_STATUS__:%{http_code}' \
+  "http://${ROKU_DEV_TARGET}/plugin_install")"; then
+  echo "Upload failed: could not reach/authenticate to the Roku installer. Check the IP, LAN, developer mode, and password." >&2
+  exit 1
+fi
+HTTP_STATUS="${RESPONSE##*__HTTP_STATUS__:}"
+BODY="${RESPONSE%$'\n'__HTTP_STATUS__:*}"
+if [[ ! "$HTTP_STATUS" =~ ^2[0-9][0-9]$ ]]; then
+  echo "Roku installer returned HTTP $HTTP_STATUS." >&2
+  exit 1
+fi
+if [[ "$BODY" != *"Install Success"* && "$BODY" != *"Identical to previous version"* ]]; then
+  echo "Installer returned HTTP $HTTP_STATUS but did not confirm installation." >&2
+  echo "Installer response: ${BODY:0:1200}" >&2
+  exit 1
+fi
+echo "Roku installer confirmed success (HTTP $HTTP_STATUS)."

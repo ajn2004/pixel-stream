@@ -3,8 +3,8 @@
 ```text
 Linux workstation
   tools/discover.py -- SSDP M-SEARCH / Roku ECP advertisement responses
-  tools/deploy_roku.sh -- ZIP + developer installer upload
-  FFmpeg -> HLS files -> Python standard-library HTTP server
+  tools/deploy_roku.sh -- ZIP + developer installer upload (HTTP Digest)
+  FFmpeg (-re) -> atomic HLS segments -> Python standard-library HTTP server
                                       |
                                       | local HTTP (LAN)
                                       v
@@ -19,6 +19,12 @@ The stream URL is accepted only as an HTTP(S) URL with a hostname and no
 embedded credentials; launch parameters are length bounded. The optional
 `PIXELSTREAM_FALLBACK_URL` is a build-time manual fallback. Do not point the
 receiver at an untrusted network.
+
+The test runner starts the HTTP server before FFmpeg. FFmpeg uses real-time
+input pacing, a configurable `PIXELSTREAM_SEGMENT_DURATION` (default 2 seconds),
+and the HLS `temp_file` flag so each completed segment is renamed into place
+atomically. `PIXELSTREAM_PLAYLIST_SIZE` controls the bounded sliding window.
+Both child processes are stopped and waited for on exit, Ctrl-C, or TERM.
 
 ## Latency measurement
 
@@ -35,10 +41,10 @@ decode/display; it is not a phone screen-capture latency measurement.
 
 - [ ] Enable Roku developer mode and note its IP address.
 - [ ] Run discovery; confirm the response identifies the same Roku.
-- [ ] Set `ROKU_DEV_TARGET` and `ROKU_DEV_PASSWORD`; sideload the ZIP.
-- [ ] Start the test stream and note the printed URL; keep the server running.
-- [ ] Launch the receiver from the Roku tile. Enter the URL using the fallback
-  configured at packaging time, or verify the launch-parameter path on hardware.
+- [ ] Start the test stream, configure its printed URL as
+  `PIXELSTREAM_FALLBACK_URL`, and sideload with `ROKU_DEV_TARGET`.
+- [ ] Confirm installer success text, then launch PixelStream from the Roku tile
+  with the physical remote. The receiver has no URL-entry interface.
 - [ ] Confirm timestamp moves, video continues for at least one minute, and
   network interruption/recovery behavior is recorded.
 - [ ] Press Back/Home and document whether Roku exits playback as expected.
@@ -57,3 +63,6 @@ decode/display; it is not a phone screen-capture latency measurement.
   capture/encoding, and low-latency tuning are not implemented.
 - A browser-based text entry UI for stream URLs is intentionally omitted;
   set the manual fallback and reinstall for a simple physical-device test.
+- The workstation HLS integration test does not validate Roku decoding. Roku
+  playback, installer success on each OS release, and DIAL behavior require
+  physical-device testing.
