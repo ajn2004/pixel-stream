@@ -51,6 +51,31 @@ class MainActivity : Activity() {
         layout.addView(url)
         stats = TextView(this)
         layout.addView(stats)
+        val prefs = getSharedPreferences("session", MODE_PRIVATE)
+        layout.addView(TextView(this).apply { text = "Capture profile" })
+        val profile = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("720p", "1080p"))
+            setSelection(if (prefs.getString("profile", "720p") == "1080p") 1 else 0)
+            onItemSelectedListener = settingListener { prefs.edit().putString("profile", it).apply() }
+        }
+        layout.addView(profile)
+        layout.addView(TextView(this).apply { text = "Target FPS" })
+        val fps = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("15", "20", "30 (experimental)"))
+            setSelection(when (prefs.getInt("targetFps", 15)) { 20 -> 1; 30 -> 2; else -> 0 })
+            onItemSelectedListener = settingListener { prefs.edit().putInt("targetFps", it.substringBefore(' ').toInt()).apply() }
+        }
+        layout.addView(fps)
+        layout.addView(TextView(this).apply { text = "JPEG quality" })
+        val quality = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                arrayOf("60", "70", "80", "90"))
+            setSelection(when (prefs.getInt("jpegQuality", 80)) { 60 -> 0; 70 -> 1; 90 -> 3; else -> 2 })
+            onItemSelectedListener = settingListener { prefs.edit().putInt("jpegQuality", it.toInt()).apply() }
+        }
+        layout.addView(quality)
         start = Button(this).apply { text = "Start Streaming"; setOnClickListener { projectionRequest.launch() } }
         stop = Button(this).apply { text = "Stop Streaming"; setOnClickListener { stopService(Intent(this@MainActivity, CaptureService::class.java)); render() } }
         copy = Button(this).apply { text = "Copy URL"; setOnClickListener {
@@ -63,6 +88,13 @@ class MainActivity : Activity() {
         } }
         layout.addView(start); layout.addView(stop); layout.addView(copy)
         setContentView(ScrollView(this).apply { addView(layout) })
+    }
+
+    private fun settingListener(onSelected: (String) -> Unit) = object : android.widget.AdapterView.OnItemSelectedListener {
+        override fun onNothingSelected(parent: android.widget.AdapterView<*>?) = Unit
+        override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+            parent?.getItemAtPosition(position)?.toString()?.let(onSelected)
+        }
     }
 
     @Deprecated("MediaProjection permission result")

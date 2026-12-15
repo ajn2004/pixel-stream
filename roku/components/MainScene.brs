@@ -20,7 +20,12 @@ sub onLaunchRequest()
     if m.top.launchArgs <> invalid and m.top.launchArgs.DoesExist("dev") then
         m.debugFrame = m.top.launchArgs.dev = "true"
     end if
-    m.verboseFrame = m.debugFrame
+    m.verboseFrame = false
+    m.performanceOverlay = false
+    if m.top.launchArgs <> invalid then
+        if m.top.launchArgs.DoesExist("verboseLogs") then m.verboseFrame = m.top.launchArgs.verboseLogs = "true"
+        if m.top.launchArgs.DoesExist("perf") then m.performanceOverlay = m.top.launchArgs.perf = "true"
+    end if
     result = ResolveLaunch(m.top.launchArgs)
     if result.error <> "" then
         m.status.text = result.error
@@ -176,6 +181,8 @@ sub startFramebuffer(url as String)
     m.frameOutstanding = false
     m.frameStarted = CreateObject("roTimespan")
     m.frameStarted.Mark()
+    m.frameLoadTimes = []
+    m.frameLoadCount = 0
     m.status.text = "Connecting to framebuffer..."
     requestFrame()
 end sub
@@ -186,6 +193,8 @@ sub requestFrame()
     m.frameTarget = m.frameA
     if m.frameA.visible then m.frameTarget = m.frameB
     m.frameOutstanding = true
+    m.frameRequestStarted = CreateObject("roTimespan")
+    m.frameRequestStarted.Mark()
     requestUrl = m.frameBase
     fragment = ""
     hash = Instr(1, requestUrl, "#")
@@ -210,12 +219,20 @@ sub onFrameLoaded()
         m.frameOutstanding = false
         m.frameRetries = 0
         m.frameDisplayed = m.frameDisplayed + 1
+        loadMs = m.frameRequestStarted.TotalMilliseconds()
+        m.frameLoadTimes.Push(loadMs)
+        if m.frameLoadTimes.Count() > 120 then m.frameLoadTimes.Delete(0)
+        m.frameLoadCount = m.frameLoadCount + 1
         elapsed = m.frameStarted.TotalMilliseconds()
-        if elapsed > 0 and m.debugFrame then
-            fps = Int(m.frameDisplayed * 1000 / elapsed)
-            m.status.text = "Framebuffer " + StrI(fps) + " FPS; ~16 MB texture buffers"
+        if elapsed > 0 and m.performanceOverlay then
+            sortedLoads = m.frameLoadTimes.Clone()
+            sortedLoads.Sort()
+            medianMs = sortedLoads[Int((sortedLoads.Count() - 1) * 0.50)]
+            p95Ms = sortedLoads[Int((sortedLoads.Count() - 1) * 0.95)]
+            fps = Int(m.frameLoadCount * 1000 / elapsed)
+            m.status.text = "Poster " + StrI(fps) + " FPS; load median/p95 " + StrI(medianMs) + "/" + StrI(p95Ms) + " ms"
         end if
-        if not m.debugFrame then m.status.text = ""
+        if not m.performanceOverlay then m.status.text = ""
         if m.frameIntervalMs = 0 then
             requestFrame()
         else

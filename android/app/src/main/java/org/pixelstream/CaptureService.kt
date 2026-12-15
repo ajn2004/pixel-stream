@@ -27,6 +27,7 @@ import java.security.SecureRandom
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicLong
 import java.nio.ByteBuffer
+import java.util.ArrayDeque
 import kotlin.math.min
 
 class CaptureService : Service() {
@@ -59,6 +60,17 @@ class CaptureService : Service() {
     private var targetFps = 15
     private var reusableBitmap: Bitmap? = null
     private val jpegOutput = ByteArrayOutputStream()
+    private val pixelBufferPool = ArrayDeque<ByteArray>()
+    private val processingTimes = ArrayDeque<Long>()
+    private val copyTimes = ArrayDeque<Long>()
+    private var nextCaptureDeadlineNs = 0L
+    private var copyTimeMs = 0L
+    private var lastServedSequence = -1L
+    private var duplicateServes = 0L
+    private var previousCaptured = 0L
+    private var previousEncoded = 0L
+    private var previousDuplicates = 0L
+    private var profile = "720p"
     private var servedFrames = 0L
     private var servedBytes = 0L
     private var statsAt = 0L
@@ -98,6 +110,11 @@ class CaptureService : Service() {
                 if (it in listOf(10, 15, 20, 30)) it else 15
             }
             jpegQuality = getSharedPreferences("session", MODE_PRIVATE).getInt("jpegQuality", 80).coerceIn(40, 95)
+            profile = getSharedPreferences("session", MODE_PRIVATE).getString("profile", "720p")
+                ?.takeIf { it == "1080p" } ?: "720p"
+            nextCaptureDeadlineNs = 0L
+            previousCaptured = 0L
+            previousEncoded = 0L
             lastDiagnosticsAt.set(0); lastStatsWriteAt.set(0)
             captureThread = HandlerThread("pixelstream-capture").also { it.start() }
             captureHandler = Handler(captureThread!!.looper)
@@ -127,7 +144,9 @@ class CaptureService : Service() {
         val metrics = resources.displayMetrics
         val rawW = metrics.widthPixels.coerceAtLeast(1)
         val rawH = metrics.heightPixels.coerceAtLeast(1)
-        val scale = min(1.0, min(1920.0 / rawW, 1080.0 / rawH))
+        val maxW = if (profile == "1080p") 1920.0 else 1280.0
+        val maxH = if (profile == "1080p") 1080.0 else 720.0
+        val scale = min(1.0, min(maxW / rawW, maxH / rawH))
         return (rawW * scale).toInt().coerceAtLeast(1) to (rawH * scale).toInt().coerceAtLeast(1)
     }
 
@@ -153,12 +172,16 @@ class CaptureService : Service() {
                     reportFrameDiagnostics()
                     return@setOnImageAvailableListener
                 } ?: return@setOnImageAvailableListener
-                if (SystemClock.elapsedRealtime() - lastQueuedAt.get() < 1000L / targetFps) {
+                val nowNs = SystemClock.elapsedRealtimeNanos()
+                val intervalNs = 1_000_000_000L / targetFps
+                if (nowNs < nextCaptureDeadlineNs) {
                     image.close()
                     droppedCount.incrementAndGet()
                     reportFrameDiagnostics()
                     return@setOnImageAvailableListener
                 }
+                nextCaptureDeadlineNs = maxOf(nextCaptureDeadlineNs + intervalNs, nowNs + intervalNs)
+                val copyStartNs = SystemClock.elapsedRealtimeNanos()
                 val pixels = try {
                     synchronized(readerLock) {
                         if (!sessionActive || source !== reader) null else copyPixels(image, captureGeneration)
@@ -167,6 +190,11 @@ class CaptureService : Service() {
                     logWarning("ImageReader pixel copy failed", e)
                     null
                 } finally { image.close() }
+                copyTimeMs = (SystemClock.elapsedRealtimeNanos() - copyStartNs) / 1_000_000
+                synchronized(copyTimes) {
+                    copyTimes.addLast(copyTimeMs)
+                    while (copyTimes.size > 120) copyTimes.removeFirst()
+                }
                 if (pixels == null) {
                     droppedCount.incrementAndGet()
                     reportFrameDiagnostics()
@@ -175,7 +203,10 @@ class CaptureService : Service() {
                 capturedCount.incrementAndGet()
                 lastQueuedAt.set(SystemClock.elapsedRealtime())
                 synchronized(frameLock) {
-                    if (pendingFrame != null) droppedCount.incrementAndGet()
+                    if (pendingFrame != null) {
+                        droppedCount.incrementAndGet()
+                        releasePixelBuffer(pendingFrame!!.bytes)
+                    }
                     pendingFrame = pixels
                     if (!processingImage) {
                         processingImage = true
@@ -214,11 +245,21 @@ class CaptureService : Service() {
     private fun copyPixels(image: Image, generation: Long): CapturedPixels {
         val plane = image.planes[0]
         val source = plane.buffer.duplicate()
-        val bytes = ByteArray(source.remaining())
+        val bytes = synchronized(pixelBufferPool) {
+            val reusable = pixelBufferPool.firstOrNull { it.size == source.remaining() }
+            if (reusable != null) pixelBufferPool.remove(reusable)
+            reusable ?: ByteArray(source.remaining())
+        }
         source.get(bytes)
         val crop = image.cropRect
         return CapturedPixels(bytes, image.width, image.height, crop.left, crop.top,
             crop.width(), crop.height(), plane.pixelStride, plane.rowStride, generation)
+    }
+
+    private fun releasePixelBuffer(bytes: ByteArray) {
+        synchronized(pixelBufferPool) {
+            if (pixelBufferPool.size < 3 && pixelBufferPool.none { it === bytes }) pixelBufferPool.addLast(bytes)
+        }
     }
 
     private fun encode(frame: CapturedPixels) {
@@ -230,7 +271,9 @@ class CaptureService : Service() {
             padded = reusableBitmap?.takeIf { it.width == paddedWidth && it.height == frame.height && !it.isRecycled }
                 ?: Bitmap.createBitmap(paddedWidth, frame.height, Bitmap.Config.ARGB_8888).also { reusableBitmap = it }
             padded.copyPixelsFromBuffer(ByteBuffer.wrap(frame.bytes))
-            cropped = Bitmap.createBitmap(padded, frame.cropLeft, frame.cropTop, frame.cropWidth, frame.cropHeight)
+            cropped = if (frame.cropLeft == 0 && frame.cropTop == 0 &&
+                frame.cropWidth == padded.width && frame.cropHeight == padded.height) padded
+                else Bitmap.createBitmap(padded, frame.cropLeft, frame.cropTop, frame.cropWidth, frame.cropHeight)
             val targetW: Int
             val targetH: Int
             synchronized(readerLock) { targetW = width; targetH = height }
@@ -241,6 +284,10 @@ class CaptureService : Service() {
             output!!.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpegOutput)
             val bytes = jpegOutput.toByteArray()
             encodeMillis = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000
+            synchronized(processingTimes) {
+                processingTimes.addLast(encodeMillis)
+                while (processingTimes.size > 120) processingTimes.removeFirst()
+            }
             val isCurrent = synchronized(readerLock) { sessionActive && frame.generation == captureGeneration }
             if (isCurrent) {
                 latest.publish(bytes)
@@ -256,6 +303,7 @@ class CaptureService : Service() {
             if (output != null && output !== cropped) output?.recycle()
             if (cropped != null && cropped !== padded) cropped?.recycle()
             if (padded !== reusableBitmap) padded?.recycle()
+            releasePixelBuffer(frame.bytes)
             reportFrameDiagnostics()
         }
     }
@@ -290,6 +338,8 @@ class CaptureService : Service() {
     }
 
     @Synchronized private fun onServed(bytes: Int) {
+        val sequence = latest.snapshot().sequence
+        if (sequence == lastServedSequence) duplicateServes++ else lastServedSequence = sequence
         servedFrames++
         servedBytes += bytes
         servedCount.incrementAndGet()
@@ -302,12 +352,34 @@ class CaptureService : Service() {
         val elapsed = (now - statsAt).coerceAtLeast(1)
         if (now - lastStatsWriteAt.get() < STATS_WRITE_INTERVAL_MS && elapsed < 5000) return
         lastStatsWriteAt.set(now)
+        val captures = capturedCount.get()
+        val encoded = encodedCount.get()
+        val served = servedFrames
+        val duplicateWindow = duplicateServes - previousDuplicates
+        val p50 = percentile(processingTimes, .50)
+        val p95 = percentile(processingTimes, .95)
+        val copyP50 = percentile(copyTimes, .50)
+        val copyP95 = percentile(copyTimes, .95)
         getSharedPreferences("session", MODE_PRIVATE).edit()
-            .putString("stats", "Encode ${encodeMillis} ms • served %.1f FPS • %.0f KB/s".format(
-                servedFrames * 1000.0 / elapsed, servedBytes * 1000.0 / elapsed / 1024.0
+            .putString("stats", "Capture %.1f • unique %.1f • served %.1f FPS • copy p50/p95 ${copyP50}/${copyP95} ms • JPEG p50/p95 ${p50}/${p95} ms • duplicate %.0f%% • %.0f KB/s".format(
+                (captures - previousCaptured) * 1000.0 / elapsed,
+                (encoded - previousEncoded) * 1000.0 / elapsed,
+                served * 1000.0 / elapsed,
+                if (served == 0L) 0.0 else duplicateWindow * 100.0 / served,
+                (servedBytes * 1000.0 / elapsed / 1024.0)
             )).apply()
         // Keep the rate interval bounded and make these session-level approximate rates.
-        if (elapsed >= 5000) { servedFrames = 0; servedBytes = 0; statsAt = now }
+        if (elapsed >= 5000) {
+            previousCaptured = captures
+            previousEncoded = encoded
+            previousDuplicates = duplicateServes
+            servedFrames = 0; servedBytes = 0; statsAt = now
+        }
+    }
+
+    private fun percentile(values: ArrayDeque<Long>, fraction: Double): Long {
+        val sorted = synchronized(values) { values.toList().sorted() }
+        return if (sorted.isEmpty()) 0 else sorted[((sorted.size - 1) * fraction).toInt()]
     }
 
     private val inactivityCheck = object : Runnable {

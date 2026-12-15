@@ -22,8 +22,8 @@ other paths select HLS. HLS remains the default route.
 Milestone 1 Android sender runs a MediaProjection foreground service, VirtualDisplay
 and ImageReader. Capture dimensions fit within 1920x1080 in either orientation.
 Frames are cropped for row/pixel stride, then encoded as JPEG on a worker thread.
-The default target is 15 FPS and quality 80; `session` preferences `targetFps`
-(10, 15, 20, or 30) and `jpegQuality` (40–95) configure subsequent sessions.
+The app exposes 720p/1080p profiles, 15/20/30 FPS targets, and JPEG quality.
+The default target is 15 FPS and quality 80; 30 FPS is experimental.
 A per-frame throttle acquires and closes discarded Images before copying pixels. A
 single replaceable latest-frame slot feeds an embedded HTTP server on TCP 8766;
 no history, disk writes, or external service is involved. Each session has a
@@ -148,3 +148,22 @@ Physical Android capture, encode timing, served FPS/bandwidth and end-to-end
 latency have not been measured as part of this change. Previously reported Roku
 framebuffer figures used the workstation-generated source, not this Android app.
 Texture-cache growth during sustained Roku streaming remains unmeasured.
+
+## M1.2 launch and performance checks
+
+`tools/test_android_to_roku.py --cold-launch` waits for a fresh Android session,
+validates advancing authenticated JPEG responses, then uses the workstation's
+known-good Roku development `POST /launch/dev` request. Use
+`--existing-session` to reuse the currently active Android URL and exercise a
+warm Roku launch. These are workstation ECP/development tests, not production
+mobile launch mechanisms. `perf=true` enables the Roku request-to-Poster-ready
+overlay; `verboseLogs=true` independently enables per-request logging.
+
+Android's on-screen rates are rolling five-second interval estimates; copy and
+JPEG median/p95 are calculated over a bounded recent sample window. Roku's
+overlay reports request-to-ready timings and observed successful Poster loads.
+These automated measurements do not establish 30 unique displayed FPS, sub-500ms
+latency, or ten-minute memory stability. Those require continuous screen motion
+and physical Android/Roku testing across 720p and 1080p. The current receiver
+continues to serialize its double-buffered Poster requests; a concurrent
+three-Poster experiment has not been validated or enabled.
