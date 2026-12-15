@@ -1,6 +1,7 @@
 package org.pixelstream
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.*
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -13,6 +14,10 @@ import android.content.pm.PackageManager
 import java.net.Inet4Address
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.view.View
+import org.json.JSONArray
+import java.net.InetAddress
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
     private lateinit var status: TextView
@@ -21,6 +26,11 @@ class MainActivity : Activity() {
     private lateinit var stop: Button
     private lateinit var copy: Button
     private lateinit var stats: TextView
+    private lateinit var receiverList: LinearLayout
+    private lateinit var discoveryStatus: TextView
+    private val discoveryExecutor = Executors.newSingleThreadExecutor()
+    private val receivers = linkedMapOf<String, Receiver>()
+    private var selectedReceiver: Receiver? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() { render(); uiHandler.postDelayed(this, 1000) }
@@ -47,36 +57,61 @@ class MainActivity : Activity() {
         layout.addView(TextView(this).apply { text = "PixelStream"; textSize = 26f })
         status = TextView(this).apply { textSize = 16f; text = "Stopped" }
         layout.addView(status)
+        layout.addView(TextView(this).apply { text = "Available displays"; textSize = 20f })
+        discoveryStatus = TextView(this).apply { text = "Searching your local network…" }
+        layout.addView(discoveryStatus)
+        receiverList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        layout.addView(receiverList)
+        layout.addView(Button(this).apply {
+            text = "Refresh discovery"
+            setOnClickListener { discoverReceivers() }
+        })
+        layout.addView(Button(this).apply {
+            text = "Enter receiver IP"
+            setOnClickListener { promptForReceiverIp() }
+        })
+        layout.addView(TextView(this).apply {
+            text = "To connect, open PixelStream on the Roku and leave its ready screen visible."
+        })
+        val developer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        developer.visibility = View.GONE
+        developer.addView(TextView(this).apply { text = "Advanced developer tools"; textSize = 18f })
+        layout.addView(Button(this).apply {
+            text = "Advanced developer tools"
+            setOnClickListener {
+                developer.visibility = if (developer.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            }
+        })
         url = TextView(this).apply { setTextIsSelectable(true) }
-        layout.addView(url)
+        developer.addView(url)
         stats = TextView(this)
-        layout.addView(stats)
+        developer.addView(stats)
         val prefs = getSharedPreferences("session", MODE_PRIVATE)
-        layout.addView(TextView(this).apply { text = "Capture profile" })
+        developer.addView(TextView(this).apply { text = "Capture profile" })
         val profile = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 arrayOf("720p", "1080p"))
             setSelection(if (prefs.getString("profile", "720p") == "1080p") 1 else 0)
             onItemSelectedListener = settingListener { prefs.edit().putString("profile", it).apply() }
         }
-        layout.addView(profile)
-        layout.addView(TextView(this).apply { text = "Target FPS" })
+        developer.addView(profile)
+        developer.addView(TextView(this).apply { text = "Target FPS" })
         val fps = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 arrayOf("15", "20", "30 (experimental)"))
             setSelection(when (prefs.getInt("targetFps", 15)) { 20 -> 1; 30 -> 2; else -> 0 })
             onItemSelectedListener = settingListener { prefs.edit().putInt("targetFps", it.substringBefore(' ').toInt()).apply() }
         }
-        layout.addView(fps)
-        layout.addView(TextView(this).apply { text = "JPEG quality" })
+        developer.addView(fps)
+        developer.addView(TextView(this).apply { text = "JPEG quality" })
         val quality = Spinner(this).apply {
             adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                 arrayOf("60", "70", "80", "90"))
             setSelection(when (prefs.getInt("jpegQuality", 80)) { 60 -> 0; 70 -> 1; 90 -> 3; else -> 2 })
             onItemSelectedListener = settingListener { prefs.edit().putInt("jpegQuality", it.toInt()).apply() }
         }
-        layout.addView(quality)
-        start = Button(this).apply { text = "Start Streaming"; setOnClickListener { projectionRequest.launch() } }
+        developer.addView(quality)
+        start = Button(this).apply { text = "Start capture test"; setOnClickListener { projectionRequest.launch() } }
         stop = Button(this).apply { text = "Stop Streaming"; setOnClickListener { stopService(Intent(this@MainActivity, CaptureService::class.java)); render() } }
         copy = Button(this).apply { text = "Copy URL"; setOnClickListener {
             val value = url.text.toString()
@@ -86,8 +121,11 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity, "Stream URL copied", Toast.LENGTH_SHORT).show()
             }
         } }
-        layout.addView(start); layout.addView(stop); layout.addView(copy)
+        developer.addView(start); developer.addView(stop); developer.addView(copy)
+        layout.addView(developer)
+        restoreRememberedReceiver()
         setContentView(ScrollView(this).apply { addView(layout) })
+        discoverReceivers()
     }
 
     private fun settingListener(onSelected: (String) -> Unit) = object : android.widget.AdapterView.OnItemSelectedListener {
@@ -95,6 +133,72 @@ class MainActivity : Activity() {
         override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
             parent?.getItemAtPosition(position)?.toString()?.let(onSelected)
         }
+    }
+
+    private fun discoverReceivers() {
+        discoveryStatus.text = "Searching local network…"
+        discoveryExecutor.execute {
+            val found = try { ReceiverDiscovery.discover() } catch (_: Exception) { emptyList() }
+            runOnUiThread {
+                val remembered = getSharedPreferences("receivers", MODE_PRIVATE)
+                    .getString("selected", null)?.let { runCatching { Receiver.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+                receivers.clear()
+                found.forEach { receivers[it.id] = it }
+                receiverList.removeAllViews()
+                val known = linkedSetOf<String>()
+                found.forEach { receiver ->
+                    known += receiver.id
+                    addReceiverRow(receiver)
+                }
+                if (remembered != null && remembered.id !in known) addReceiverRow(remembered.copy(available = false))
+                discoveryStatus.text = when {
+                    found.isNotEmpty() -> "${found.size} display(s) found"
+                    remembered != null -> "No displays found. Previously selected display is offline."
+                    else -> "No displays found. Check Wi-Fi or enter an IP address."
+                }
+            }
+        }
+    }
+
+    private fun addReceiverRow(receiver: Receiver) {
+        val row = Button(this)
+        row.text = "${receiver.name} (${receiver.host}) — ${if (receiver.available) receiver.resolution else "offline"}"
+        row.isEnabled = receiver.available
+        row.setOnClickListener {
+            selectedReceiver = receiver
+            getSharedPreferences("receivers", MODE_PRIVATE).edit()
+                .putString("selected", receiver.toJson().toString()).apply()
+            Toast.makeText(this, "Selected ${receiver.name}. Open PixelStream on the Roku to accept a connection.", Toast.LENGTH_LONG).show()
+        }
+        receiverList.addView(row)
+    }
+
+    private fun restoreRememberedReceiver() {
+        selectedReceiver = getSharedPreferences("receivers", MODE_PRIVATE).getString("selected", null)
+            ?.let { runCatching { Receiver.fromJson(org.json.JSONObject(it)) }.getOrNull() }
+    }
+
+    private fun promptForReceiverIp() {
+        val input = EditText(this).apply { hint = "192.168.1.20"; inputType = 0x00001002 }
+        AlertDialog.Builder(this).setTitle("Receiver IP address").setView(input)
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Add") { _, _ ->
+                val value = input.text.toString().trim()
+                discoveryExecutor.execute {
+                    val valid = value.matches(Regex("""(?:\d{1,3}\.){3}\d{1,3}""")) &&
+                        try { InetAddress.getByName(value).hostAddress == value } catch (_: Exception) { false }
+                    runOnUiThread {
+                        if (valid) {
+                            val receiver = Receiver("manual:$value", "Roku", value, available = true)
+                            receivers[receiver.id] = receiver
+                            selectedReceiver = receiver
+                            getSharedPreferences("receivers", MODE_PRIVATE).edit()
+                                .putString("selected", receiver.toJson().toString()).apply()
+                            addReceiverRow(receiver)
+                        } else Toast.makeText(this, "Enter a valid IP address", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            }.show()
     }
 
     @Deprecated("MediaProjection permission result")
@@ -110,6 +214,7 @@ class MainActivity : Activity() {
 
     override fun onResume() { super.onResume(); uiHandler.post(refresh) }
     override fun onPause() { uiHandler.removeCallbacks(refresh); super.onPause() }
+    override fun onDestroy() { discoveryExecutor.shutdownNow(); super.onDestroy() }
     private fun render() {
         val cm = getSystemService(ConnectivityManager::class.java)
         val network = cm.activeNetwork

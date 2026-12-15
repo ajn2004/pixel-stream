@@ -38,6 +38,38 @@ events, but these are separate from DIAL. Roku's current ECP page also contains
 restrictions on third-party ECP commands. Do not infer production permission
 from the fact that a development device may accept a request.
 
+## PixelStream receiver discovery and M4 status
+
+The Android app sends the Roku-documented `ST: roku:ecp` SSDP M-SEARCH and
+collects bounded responses asynchronously. The response USN is the discovery
+deduplication key; a read-only, timeout-bounded `query/device-info` lookup supplies
+the configured device name and display resolution when available. This query is
+used only for discovery metadata, never to launch/control the Roku. Receivers may
+also be entered by numeric IPv4 address and the last selected receiver is stored
+locally. Discovery finds Roku devices, not exclusively devices with PixelStream.
+
+The receiver has **not** yet implemented a PixelStream-specific SSDP
+advertisement or always-on discovery/control listener. The Android receiver list
+is informational and selection does not establish a stream. The capture service
+remains a developer capture test, and the existing workstation ECP launch path
+remains development-only.
+
+Official Roku `roStreamSocket` documentation confirms native TCP listen,
+accept, receive, and send APIs. This repository does not yet have a validated
+BrightScript control protocol or authenticated device identity implementation;
+there is no pairing, approval dialog, autonomous streaming, receiver-side
+disconnect, or persistent trust. Do not interpret Roku USN, IP, or friendly name
+as authentication. Until this work exists, open PixelStream on the Roku
+manually; the Android UI does not launch it.
+
+Roku's official ECP documentation says DIAL applies to DIAL-aware first-screen
+apps and links a DIAL sample, but does not establish that this custom
+sideloaded receiver is launchable by DIAL or accepts custom session data. The
+existing `tools/probe_dial.py` performs discovery/app-resource lookup and its
+optional launch is a bare POST; it does not demonstrate session parameter
+delivery. Cold launch by DIAL remains unresolved and no mobile ECP launch is
+implemented.
+
 ## Stream
 
 The receiver uses a native SceneGraph `Video` node with `ContentNode` fields
@@ -57,4 +89,5 @@ arbitrary session parameter delivery.
 - [Roku manifest reference](https://developer.roku.com/docs/developer-program/getting-started/architecture/channel-manifest.md)
 - [Roku development environment overview](https://developer.roku.com/docs/developer-program/getting-started/architecture/dev-environment.md)
 - [Roku SceneGraph Video player course](https://developer.roku.com/videos/courses/rsg/video-player.md)
+- [Roku roStreamSocket reference](https://developer.roku.com/docs/references/brightscript/interfaces/rostreamsocket.md)
 - [Roku developer setup / sideloading](https://developer.roku.com/dev/docs/developer-setup)

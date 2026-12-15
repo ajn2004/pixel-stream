@@ -91,10 +91,19 @@ HLS remains available and unchanged.
 
 ## Android sender (Milestone 1)
 
+The Android app includes asynchronous Roku SSDP discovery, remembered selection,
+and manual IPv4 entry. This discovery currently lists Roku devices rather than
+verifying PixelStream is running. Selection does not yet initiate an autonomous
+session: open PixelStream on the Roku manually. The remaining M4 control
+negotiation, receiver approval UI, authenticated pairing, media negotiation, and
+end-to-end session lifecycle are not implemented. See
+[M4 status and protocol research](docs/protocol.md#pixelstream-receiver-discovery-and-m4-status).
+
 Build with `cd android && ./gradlew assembleDebug`; install with
 `adb install -r app/build/outputs/apk/debug/app-debug.apk`. Open PixelStream,
-tap **Start Streaming**, approve Android screen capture, then copy the displayed
-session URL to the existing desktop development launch command above. Both
+expand **Advanced developer tools**, tap **Start capture test**, approve Android
+screen capture, then use the displayed session URL with the existing desktop
+development launch command above. Both
 devices must share a non-isolated Wi-Fi network. Treat the tokenized URL as
 private and stop the session when done. Capture defaults to 1280x720 (or
 720x1280), 15 FPS and JPEG quality 80. Frames are never persisted.
