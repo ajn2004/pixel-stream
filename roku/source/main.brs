@@ -4,10 +4,17 @@ sub Main(args as Dynamic)
     screen.SetMessagePort(port)
     scene = screen.CreateScene("MainScene")
     screen.Show()
-    scene.launchUrl = ValidatedLaunchUrl(args)
     if args <> invalid and args.DoesExist("mode") and args.mode = "framebuffer" then
         scene.playbackMode = "framebuffer"
     end if
+    if args <> invalid and args.DoesExist("frameIntervalMs") then
+        interval = args.frameIntervalMs
+        if type(interval) = "String" then interval = interval.ToInt()
+        if type(interval) = "Integer" and interval >= 0 and interval <= 2000 then
+            scene.frameIntervalMs = interval
+        end if
+    end if
+    scene.launchUrl = ValidatedLaunchUrl(args)
 
     while true
         msg = wait(0, port)

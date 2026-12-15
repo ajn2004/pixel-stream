@@ -2,6 +2,7 @@
   <interface>
     <field id="launchUrl" type="string" />
     <field id="playbackMode" type="string" />
+    <field id="frameIntervalMs" type="integer" value="0" />
   </interface>
   <children>
     <Video id="player" width="1920" height="1080" />

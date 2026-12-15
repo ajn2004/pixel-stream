@@ -10,6 +10,8 @@ sub init()
     m.frameA.observeField("loadStatus", "onFrameLoaded")
     m.frameB.observeField("loadStatus", "onFrameLoaded")
     m.top.observeField("playbackMode", "onLaunchUrl")
+    m.top.observeField("frameIntervalMs", "onFrameIntervalChanged")
+    m.frameIntervalMs = m.top.frameIntervalMs
 
     if m.top.launchUrl <> invalid and m.top.launchUrl <> "" then
         play(m.top.launchUrl)
@@ -67,8 +69,8 @@ sub startFramebuffer(url as String)
     m.frameB.visible = false
     m.frameBase = url
     m.frameSeq = 0
+    m.frameDisplayed = 0
     m.frameOutstanding = false
-    m.frameBackoff = 0.067
     m.frameStarted = CreateObject("roTimespan")
     m.frameStarted.Mark()
     m.status.text = "Connecting to framebuffer..."
@@ -80,24 +82,29 @@ sub requestFrame()
     m.frameSeq = m.frameSeq + 1
     m.frameTarget = m.frameA
     if m.frameA.visible then m.frameTarget = m.frameB
-    m.frameTarget.uri = m.frameBase + "?seq=" + StrI(m.frameSeq)
     m.frameOutstanding = true
+    m.frameTarget.uri = m.frameBase + "?seq=" + StrI(m.frameSeq)
 end sub
 
 sub onFrameLoaded()
     if not m.frameOutstanding then return
-    if m.frameTarget.loadStatus = 2 then
+    if m.frameTarget.loadStatus = "ready" then
         m.frameA.visible = (m.frameTarget = m.frameA)
         m.frameB.visible = (m.frameTarget = m.frameB)
         m.frameOutstanding = false
+        m.frameDisplayed = m.frameDisplayed + 1
         elapsed = m.frameStarted.TotalMilliseconds()
         if elapsed > 0 then
-            fps = Int(m.frameSeq * 1000 / elapsed)
+            fps = Int(m.frameDisplayed * 1000 / elapsed)
             m.status.text = "Framebuffer " + StrI(fps) + " FPS; ~16 MB texture buffers"
         end if
-        m.frameTimer.duration = 0.067
-        m.frameTimer.control = "start"
-    else if m.frameTarget.loadStatus = 3 then
+        if m.frameIntervalMs = 0 then
+            requestFrame()
+        else
+            m.frameTimer.duration = m.frameIntervalMs / 1000.0
+            m.frameTimer.control = "start"
+        end if
+    else if m.frameTarget.loadStatus = "failed" then
         m.frameOutstanding = false
         m.frameTimer.duration = 0.5
         m.status.text = "Framebuffer unavailable; retrying..."
@@ -107,6 +114,10 @@ end sub
 
 sub onFrameTimer()
     requestFrame()
+end sub
+
+sub onFrameIntervalChanged()
+    m.frameIntervalMs = m.top.frameIntervalMs
 end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean

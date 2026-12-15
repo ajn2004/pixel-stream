@@ -76,7 +76,7 @@ def main():
     size = f"{args.width}x{args.height}"
     fps = f"{args.fps:g}"
     filters = (
-        f"drawtext=text='%{{localtime}}  frame\\:%{{n}}':"
+        f"drawtext=text='%{{localtime}}.%{{eif\\:mod(t*1000,1000)\\:d\\:3}}  frame\\:%{{n}}':"
         "x=24:y=24:fontsize=32:fontcolor=white:"
         "box=1:boxcolor=black@0.7"
     )
