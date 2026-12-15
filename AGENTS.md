@@ -18,6 +18,7 @@ PixelStream is a local-network-only phone-to-Roku mirroring project.
 - Android capture is local-network only; never transmit captured content to an
   external service or persist frames. Distinguish automated tests from physical
   device results.
+- Android development requires JDK 17 and Android SDK platform/build tools 35.
 
 # Version Control
 - This repo is using JJ version control

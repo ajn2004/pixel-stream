@@ -47,7 +47,7 @@ class MainActivity : Activity() {
         layout.addView(TextView(this).apply { text = "PixelStream"; textSize = 26f })
         status = TextView(this).apply { textSize = 16f; text = "Stopped" }
         layout.addView(status)
-        url = TextView(this).apply { textIsSelectable = true; setTextIsSelectable(true) }
+        url = TextView(this).apply { setTextIsSelectable(true) }
         layout.addView(url)
         stats = TextView(this)
         layout.addView(stats)

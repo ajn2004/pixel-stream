@@ -111,8 +111,8 @@ Physical-device testing is still required for Android permission UX, sustained
 performance, networking and Roku interoperability; automated tests do not
 establish those behaviors.
 
-The local build environment must provide Android SDK platform/build tools 35
-and a Gradle-supported JDK. This repository does not check in a generated APK.
+The local build environment must provide JDK 17 and Android SDK platform/build
+tools 35. This repository does not check in a generated APK.
 
 ## Test status
 
