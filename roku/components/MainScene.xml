@@ -1,0 +1,10 @@
+<component name="MainScene" extends="Scene">
+  <interface>
+    <field id="launchUrl" type="string" />
+  </interface>
+  <children>
+    <Video id="player" width="1920" height="1080" />
+    <Label id="status" translation="[80, 80]" text="PixelStream: waiting for a stream URL" />
+  </children>
+  <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />
+</component>

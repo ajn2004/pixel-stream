@@ -1,27 +1,19 @@
-# Compiled class file
-*.class
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+*.local
 
-# Log file
-*.log
-
-# BlueJ files
-*.ctxt
-
-# Mobile Tools for Java (J2ME)
-.mtj.tmp/
-
-# Package Files #
-*.jar
-*.war
-*.nar
-*.ear
+# Generated packages and stream content
 *.zip
-*.tar.gz
-*.rar
+*.ts
+*.m3u8
 
-# virtual machine crash logs, see http://www.java.com/en/download/help/error_hotspot.xml
-hs_err_pid*
-replay_pid*
+# Python
+__pycache__/
+*.py[cod]
 
-# Kotlin Gradle plugin data, see https://kotlinlang.org/docs/whatsnew20.html#new-directory-for-kotlin-data-in-gradle-projects
-.kotlin/
+# Editors / OS
+.idea/
+.vscode/
+.DS_Store
