@@ -48,6 +48,7 @@ class CaptureService : Service() {
     private var width = 0
     private var height = 0
     private var token = ""
+    private var boundAddress: Inet4Address? = null
     private var encodeMillis = 0L
     private var servedFrames = 0L
     private var servedBytes = 0L
@@ -202,6 +203,7 @@ class CaptureService : Service() {
             val socket = ServerSocket()
             socket.reuseAddress = true
             socket.bind(java.net.InetSocketAddress(ip, PORT))
+            boundAddress = ip as Inet4Address
             http = FrameHttpServer(latest, token, { lastRequest = SystemClock.elapsedRealtime() }, ::onServed)
                 .also { it.start(socket) }
             getSharedPreferences("session", MODE_PRIVATE).edit().putString("url", streamUrl()).putBoolean("active", true).apply()
@@ -259,10 +261,7 @@ class CaptureService : Service() {
     }
 
     private fun streamUrl(): String {
-        val cm = getSystemService(ConnectivityManager::class.java)
-        val network = cm.activeNetwork ?: return ""
-        val ip = cm.getLinkProperties(network)?.linkAddresses?.map { it.address }
-            ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress ?: return ""
+        val ip = boundAddress?.hostAddress ?: return ""
         return "http://$ip:$PORT/frame.jpg?token=$token"
     }
 
@@ -273,6 +272,7 @@ class CaptureService : Service() {
         try { networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } } catch (_: Exception) {}
         networkCallback = null
         http?.close(); http = null
+        boundAddress = null
         display?.release(); display = null
         reader?.setOnImageAvailableListener(null, null); reader?.close(); reader = null
         projection?.unregisterCallback(projectionCallback); projection?.stop(); projection = null
