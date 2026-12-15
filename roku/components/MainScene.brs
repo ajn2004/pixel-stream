@@ -1,5 +1,8 @@
 sub init()
     m.sessionGeneration = 0
+    m.sessionActive = false
+    m.approvalPending = false
+    m.sessionApproved = false
     m.player = m.top.findNode("player")
     m.status = m.top.findNode("status")
     m.frameA = m.top.findNode("frameA")
@@ -15,6 +18,9 @@ sub init()
     m.frameB.width = m.screenWidth
     m.frameB.height = m.screenHeight
     m.frameTimer = m.top.findNode("frameTimer")
+    m.approvalDialog = m.top.findNode("approvalDialog")
+    m.approvalDialog.observeField("buttonSelected", "onApprovalSelected")
+    m.top.observeField("controlIn", "onControlInput")
     m.frameTimer.observeField("fire", "onFrameTimer")
     m.frameA.observeField("loadStatus", "onFrameLoaded")
     m.frameB.observeField("loadStatus", "onFrameLoaded")
@@ -22,6 +28,127 @@ sub init()
     m.top.observeField("launchSequence", "onLaunchRequest")
     m.top.observeField("frameIntervalMs", "onFrameIntervalChanged")
     m.frameIntervalMs = m.top.frameIntervalMs
+end sub
+
+sub onControlInput()
+    message = m.top.controlIn
+    if message = invalid or type(message) <> "roAssociativeArray" then return
+    if not message.DoesExist("type") or not message.DoesExist("session") then return
+    kind = message.type
+    session = message.session
+    if type(kind) <> "String" or type(session) <> "String" or Len(session) > 64 then return
+
+    if kind = "CONNECT" then
+        if m.approvalPending or m.sessionActive then
+            m.top.controlReply = { type: "BUSY", session: session }
+            return
+        end if
+        m.pendingSession = session
+        m.approvalPending = true
+        m.status.text = "Incoming PixelStream connection"
+        m.approvalDialog.title = "Allow screen mirroring?"
+        m.approvalDialog.message = "An Android device wants to mirror its screen to this Roku."
+        m.approvalDialog.buttons = ["Allow Once", "Decline"]
+        m.approvalDialog.focusButton = 0
+        m.top.dialog = m.approvalDialog
+        return
+    end if
+
+    if session <> m.pendingSession then return
+    if kind = "STREAM" and m.sessionApproved then
+        url = message.url
+        if type(url) <> "String" or Len(url) > 2048 or not IsAuthenticatedFramebufferUrl(url) then
+            m.top.controlReply = { type: "ERROR", session: session, reason: "Invalid stream endpoint" }
+            return
+        end if
+        m.sessionActive = true
+        m.status.text = "Streaming from Android"
+        play(url, "framebuffer")
+        m.top.controlReply = { type: "STARTED", session: session }
+        print "PixelStream control: accepted authenticated framebuffer handoff"
+    else if kind = "STOP" or kind = "DISCONNECT" then
+        stopControlledSession(true)
+    end if
+end sub
+
+sub onApprovalSelected()
+    if not m.approvalPending then return
+    m.approvalDialog.close = true
+    m.top.dialog = invalid
+    if m.approvalDialog.buttonSelected = 0 then
+        m.sessionApproved = true
+        m.status.text = "Approved — waiting for Android screen capture"
+        m.top.controlReply = { type: "APPROVED", session: m.pendingSession }
+        print "PixelStream control: connection approved"
+    else
+        m.top.controlReply = { type: "DECLINED", session: m.pendingSession }
+        m.approvalPending = false
+        m.sessionApproved = false
+        m.pendingSession = ""
+        m.status.text = "PixelStream: ready to connect"
+        print "PixelStream control: connection declined"
+    end if
+end sub
+
+function IsAuthenticatedFramebufferUrl(url as String) as Boolean
+    if Left(url, 7) <> "http://" or not IsFramebufferUrl(url) then return false
+    remainder = Mid(url, 8)
+    slash = Instr(1, remainder, "/")
+    if slash = 0 then return false
+    authority = Left(remainder, slash - 1)
+    if Right(authority, 5) <> ":8766" or Instr(1, authority, "@") > 0 then return false
+    host = Left(authority, Len(authority) - 5)
+    octetCount = 0
+    octet = ""
+    for index = 1 to Len(host) + 1
+        character = "."
+        if index <= Len(host) then character = Mid(host, index, 1)
+        if character = "." then
+            if octet = "" or Len(octet) > 3 or Val(octet) > 255 then return false
+            octetCount = octetCount + 1
+            octet = ""
+        else if Instr(1, "0123456789", character) > 0 then
+            octet = octet + character
+        else
+            return false
+        end if
+    end for
+    if octetCount <> 4 then return false
+    query = Instr(1, url, "?token=")
+    if query = 0 then return false
+    tokenStart = query + Len("?token=")
+    token = Mid(url, tokenStart)
+    amp = Instr(1, token, "&")
+    if amp > 0 then token = Left(token, amp - 1)
+    if Len(token) <> 48 then return false
+    for index = 1 to Len(token)
+        character = LCase(Mid(token, index, 1))
+        if Instr(1, "0123456789abcdef", character) = 0 then return false
+    end for
+    return true
+end function
+
+sub stopControlledSession(disconnected as Boolean)
+    if m.approvalPending then
+        m.approvalDialog.close = true
+        m.top.dialog = invalid
+    end if
+    m.frameTimer.control = "stop"
+    m.player.control = "stop"
+    m.frameOutstanding = false
+    m.frameBase = ""
+    m.frameA.uri = ""
+    m.frameB.uri = ""
+    m.frameA.visible = false
+    m.frameB.visible = false
+    m.player.visible = false
+    m.sessionActive = false
+    m.sessionApproved = false
+    m.approvalPending = false
+    if not disconnected then m.top.controlReply = { type: "STOP", session: m.pendingSession }
+    m.pendingSession = ""
+    m.status.text = "PixelStream: ready to connect"
+    print "PixelStream control: session stopped"
 end sub
 
 sub onLaunchRequest()
@@ -281,6 +408,10 @@ end sub
 
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if press and (key = "back" or key = "home") then
+        if m.sessionActive then
+            stopControlledSession(false)
+            if key = "back" then return true
+        end if
         m.frameTimer.control = "stop"
         m.player.control = "stop"
         m.frameOutstanding = false

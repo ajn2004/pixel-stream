@@ -6,6 +6,7 @@ import android.content.*
 import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Bundle
+import android.os.SystemClock
 import android.widget.*
 import android.os.Handler
 import android.os.Looper
@@ -15,7 +16,7 @@ import java.net.Inet4Address
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.view.View
-import org.json.JSONArray
+import android.util.Log
 import java.net.InetAddress
 import java.util.concurrent.Executors
 
@@ -31,6 +32,9 @@ class MainActivity : Activity() {
     private val discoveryExecutor = Executors.newSingleThreadExecutor()
     private val receivers = linkedMapOf<String, Receiver>()
     private var selectedReceiver: Receiver? = null
+    private var connectionStatus = "Stopped"
+    private var streamHandoffPending = false
+    private var streamReadyDeadline = 0L
     private val uiHandler = Handler(Looper.getMainLooper())
     private val refresh = object : Runnable {
         override fun run() { render(); uiHandler.postDelayed(this, 1000) }
@@ -55,7 +59,7 @@ class MainActivity : Activity() {
             setPadding(32, 48, 32, 32)
         }
         layout.addView(TextView(this).apply { text = "PixelStream"; textSize = 26f })
-        status = TextView(this).apply { textSize = 16f; text = "Stopped" }
+        status = TextView(this).apply { textSize = 16f; text = connectionStatus }
         layout.addView(status)
         layout.addView(TextView(this).apply { text = "Available displays"; textSize = 20f })
         discoveryStatus = TextView(this).apply { text = "Searching your local network…" }
@@ -72,6 +76,15 @@ class MainActivity : Activity() {
         })
         layout.addView(TextView(this).apply {
             text = "To connect, open PixelStream on the Roku and leave its ready screen visible."
+        })
+        layout.addView(Button(this).apply {
+            text = "Stop Streaming"
+            setOnClickListener {
+                ReceiverControl.instance.stop("Android stop button")
+                stopService(Intent(this@MainActivity, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+                connectionStatus = "Stopped"
+                status.text = connectionStatus
+            }
         })
         val developer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         developer.visibility = View.GONE
@@ -112,7 +125,12 @@ class MainActivity : Activity() {
         }
         developer.addView(quality)
         start = Button(this).apply { text = "Start capture test"; setOnClickListener { projectionRequest.launch() } }
-        stop = Button(this).apply { text = "Stop Streaming"; setOnClickListener { stopService(Intent(this@MainActivity, CaptureService::class.java)); render() } }
+        stop = Button(this).apply { text = "Stop capture test"; setOnClickListener {
+            ReceiverControl.instance.stop("Android developer stop")
+            stopService(Intent(this@MainActivity, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+            connectionStatus = "Stopped"
+            render()
+        } }
         copy = Button(this).apply { text = "Copy URL"; setOnClickListener {
             val value = url.text.toString()
             if (value.startsWith("http")) {
@@ -162,15 +180,75 @@ class MainActivity : Activity() {
 
     private fun addReceiverRow(receiver: Receiver) {
         val row = Button(this)
-        row.text = "${receiver.name} (${receiver.host}) — ${if (receiver.available) receiver.resolution else "offline"}"
+        row.text = "${receiver.name} (${receiver.host}) — ${if (receiver.available) receiver.resolution else "PixelStream not ready"}"
         row.isEnabled = receiver.available
         row.setOnClickListener {
             selectedReceiver = receiver
             getSharedPreferences("receivers", MODE_PRIVATE).edit()
                 .putString("selected", receiver.toJson().toString()).apply()
-            Toast.makeText(this, "Selected ${receiver.name}. Open PixelStream on the Roku to accept a connection.", Toast.LENGTH_LONG).show()
+            beginConnection(receiver)
         }
         receiverList.addView(row)
+    }
+
+    private fun beginConnection(receiver: Receiver) {
+        ReceiverControl.instance.stop("starting a new connection attempt")
+        stopService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+        getSharedPreferences("session", MODE_PRIVATE).edit()
+            .remove("url").putBoolean("active", false).putBoolean("ready", false).apply()
+        streamHandoffPending = false
+        connectionStatus = "Connecting"
+        render()
+        Log.i("PixelStreamControl", "stage=connecting host=${receiver.host} port=${receiver.controlPort}")
+        ReceiverControl.instance.connect(receiver, object : ReceiverControl.Listener {
+            override fun onStatus(value: String) = updateStatus(value)
+            override fun onApproved() {
+                runOnUiThread {
+                    requestProjectionAfterPreviousSessionStops(SystemClock.elapsedRealtime() + 5000)
+                }
+            }
+            override fun onReceiverStopped() {
+                runOnUiThread {
+                    stopService(Intent(this@MainActivity, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+                    connectionStatus = "Stopped by Roku"
+                    status.text = connectionStatus
+                }
+            }
+            override fun onFailure(reason: String) {
+                runOnUiThread {
+                    stopService(Intent(this@MainActivity, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+                    connectionStatus = "Connection Failed: $reason"
+                    status.text = connectionStatus
+                    getSharedPreferences("session", MODE_PRIVATE).edit().putBoolean("ready", false).apply()
+                    streamHandoffPending = false
+                }
+            }
+        })
+    }
+
+    private fun updateStatus(value: String) {
+        runOnUiThread {
+            connectionStatus = value
+            status.text = value
+        }
+    }
+
+    private fun requestProjectionAfterPreviousSessionStops(deadline: Long) {
+        val prefs = getSharedPreferences("session", MODE_PRIVATE)
+        if (!prefs.getBoolean("capturing", false)) {
+            connectionStatus = "Awaiting Screen Capture Permission"
+            status.text = connectionStatus
+            Log.i("PixelStreamControl", "stage=awaiting_screen_capture_permission")
+            projectionRequest.launch()
+            return
+        }
+        if (SystemClock.elapsedRealtime() >= deadline) {
+            ReceiverControl.instance.stop("previous capture session did not stop")
+            connectionStatus = "Connection Failed: previous capture session did not stop"
+            status.text = connectionStatus
+            return
+        }
+        uiHandler.postDelayed({ requestProjectionAfterPreviousSessionStops(deadline) }, 100)
     }
 
     private fun restoreRememberedReceiver() {
@@ -204,12 +282,25 @@ class MainActivity : Activity() {
     @Deprecated("MediaProjection permission result")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQUEST_CAPTURE) return
         if (requestCode == REQUEST_CAPTURE && resultCode == RESULT_OK && data != null) {
+            connectionStatus = "Starting Stream"
+            status.text = connectionStatus
+            streamHandoffPending = true
+            streamReadyDeadline = SystemClock.elapsedRealtime() + STREAM_READY_TIMEOUT_MS
+            getSharedPreferences("session", MODE_PRIVATE).edit().putBoolean("ready", false).apply()
+            Log.i("PixelStreamControl", "stage=starting_capture_service")
             val intent = Intent(this, CaptureService::class.java)
                 .putExtra(CaptureService.EXTRA_RESULT, resultCode)
                 .putExtra(CaptureService.EXTRA_DATA, data)
+                .putExtra(CaptureService.EXTRA_CONTROL_SESSION, ReceiverControl.instance.activeSessionId)
             if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
-        } else status.text = "Screen capture permission denied"
+        } else {
+            Log.i("PixelStreamControl", "stage=screen_capture_denied")
+            ReceiverControl.instance.stop("screen capture permission denied")
+            connectionStatus = "Connection Failed: Screen capture permission denied"
+            status.text = connectionStatus
+        }
     }
 
     override fun onResume() { super.onResume(); uiHandler.post(refresh) }
@@ -223,8 +314,32 @@ class MainActivity : Activity() {
             ?.firstOrNull { it is Inet4Address && !it.isLoopbackAddress }?.hostAddress else null
         val prefs = getSharedPreferences("session", MODE_PRIVATE)
         val active = prefs.getBoolean("active", false)
-        status.text = if (active) "Streaming — $address:8766" else if (address == null)
-            "Stopped — connect to Wi-Fi to stream" else "Stopped — ready on $address:8766"
+        val ready = prefs.getBoolean("ready", false)
+        if (streamHandoffPending && SystemClock.elapsedRealtime() >= streamReadyDeadline) {
+            streamHandoffPending = false
+            ReceiverControl.instance.stop("framebuffer endpoint readiness timeout")
+            stopService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+            connectionStatus = "Connection Failed: framebuffer endpoint did not become ready"
+            Log.w("PixelStreamControl", "stage=framebuffer_endpoint_timeout")
+        }
+        if (streamHandoffPending && ready) {
+            val streamUrl = prefs.getString("url", null)
+            if (!streamUrl.isNullOrBlank()) {
+                try {
+                    Log.i("PixelStreamControl", "stage=framebuffer_endpoint_ready")
+                    ReceiverControl.instance.sendStream(streamUrl)
+                    streamHandoffPending = false
+                    Log.i("PixelStreamControl", "stage=stream_url_handed_off")
+                } catch (e: Exception) {
+                    streamHandoffPending = false
+                    connectionStatus = "Connection Failed: ${e.message ?: "session handoff failed"}"
+                    stopService(Intent(this, CaptureService::class.java).setAction(CaptureService.ACTION_STOP))
+                }
+            }
+        }
+        if (!active && connectionStatus == "Streaming") connectionStatus = "Connection Failed: capture service stopped"
+        else if (address == null && !active && connectionStatus == "Stopped") connectionStatus = "Connect to Wi-Fi to stream"
+        status.text = connectionStatus
         url.text = prefs.getString("url", "") ?: ""
         stats.text = prefs.getString("stats", "") ?: ""
     }
@@ -232,5 +347,6 @@ class MainActivity : Activity() {
     companion object {
         private const val REQUEST_CAPTURE = 4201
         private const val NOTIFICATION_PERMISSION = 4202
+        private const val STREAM_READY_TIMEOUT_MS = 45_000L
     }
 }

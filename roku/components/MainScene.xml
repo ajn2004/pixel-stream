@@ -3,12 +3,16 @@
     <field id="launchArgs" type="assocarray" />
     <field id="launchSequence" type="integer" value="0" />
     <field id="frameIntervalMs" type="integer" value="0" />
+    <field id="controlIn" type="assocarray" />
+    <field id="controlReply" type="assocarray" />
+    <field id="receiverName" type="string" value="PixelStream on Roku" />
   </interface>
   <children>
     <Video id="player" />
     <Poster id="frameA" loadDisplayMode="scaleToFit" />
     <Poster id="frameB" loadDisplayMode="scaleToFit" />
     <Label id="status" translation="[80, 80]" text="PixelStream: waiting for a stream URL" />
+    <Dialog id="approvalDialog" />
     <Timer id="frameTimer" repeat="false" duration="0.067" />
   </children>
   <script type="text/brightscript" uri="pkg:/components/MainScene.brs" />

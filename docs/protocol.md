@@ -48,19 +48,32 @@ used only for discovery metadata, never to launch/control the Roku. Receivers ma
 also be entered by numeric IPv4 address and the last selected receiver is stored
 locally. Discovery finds Roku devices, not exclusively devices with PixelStream.
 
-The receiver has **not** yet implemented a PixelStream-specific SSDP
-advertisement or always-on discovery/control listener. The Android receiver list
-is informational and selection does not establish a stream. The capture service
-remains a developer capture test, and the existing workstation ECP launch path
-remains development-only.
+When PixelStream is already running on Roku, discovery probes TCP port 8767 for
+a versioned `HELLO` / `READY` handshake and marks only responsive PixelStream
+receivers selectable. Tapping one holds the TCP control connection and sends a
+session-scoped `CONNECT`; the Roku asks for **Allow Once** or **Decline**. After
+approval, Android asks for MediaProjection consent, starts the existing capture
+service, waits for its authenticated `/frame.jpg?token=…` endpoint and first
+encoded frame, then sends the URL as a bounded `STREAM` message. Roku validates
+the local HTTP framebuffer endpoint and token shape before routing it through
+the existing double-buffered Poster playback path. `STOP` and peer disconnect
+reset Roku to the waiting screen; the Android service and foreground Stop action
+also terminate capture.
 
-Official Roku `roStreamSocket` documentation confirms native TCP listen,
-accept, receive, and send APIs. This repository does not yet have a validated
-BrightScript control protocol or authenticated device identity implementation;
-there is no pairing, approval dialog, autonomous streaming, receiver-side
-disconnect, or persistent trust. Do not interpret Roku USN, IP, or friendly name
-as authentication. Until this work exists, open PixelStream on the Roku
-manually; the Android UI does not launch it.
+The v1 control transport is newline-delimited JSON over TCP, with a 4 KiB
+message limit, version 1, connect and approval timeouts, and per-session random
+IDs. The fresh framebuffer token remains the actual HTTP authentication
+credential and is not included in discovery/control readiness messages or
+application logs. No persistent pairing or trust is implemented; every request
+requires Roku approval. The USN, IP, and friendly name are not authentication.
+
+Official Roku `roStreamSocket`, `ifSocket`, `ifSocketConnection`,
+`ifSocketAsync`, `roSocketEvent`, `roSocketAddress`, SceneGraph `Dialog`, and
+`roSGNode.observeField(field, port)` references were checked for the native calls
+used by the receiver. The workstation ECP launch path remains development-only.
+Cold launch from a stopped Roku app remains unresolved: DIAL documentation does
+not establish that this custom sideloaded app is launchable or can receive its
+session URL. Open PixelStream on Roku before connecting.
 
 Roku's official ECP documentation says DIAL applies to DIAL-aware first-screen
 apps and links a DIAL sample, but does not establish that this custom

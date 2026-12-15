@@ -91,13 +91,21 @@ HLS remains available and unchanged.
 
 ## Android sender (Milestone 1)
 
-The Android app includes asynchronous Roku SSDP discovery, remembered selection,
-and manual IPv4 entry. This discovery currently lists Roku devices rather than
-verifying PixelStream is running. Selection does not yet initiate an autonomous
-session: open PixelStream on the Roku manually. The remaining M4 control
-negotiation, receiver approval UI, authenticated pairing, media negotiation, and
-end-to-end session lifecycle are not implemented. See
-[M4 status and protocol research](docs/protocol.md#pixelstream-receiver-discovery-and-m4-status).
+The Android app includes asynchronous Roku SSDP discovery, a PixelStream TCP
+readiness probe, remembered selection, and manual IPv4 entry. With PixelStream
+already open on Roku, selecting an available receiver requests Roku approval,
+then Android screen-capture permission, and starts the authenticated framebuffer
+session. Cold launch remains unsupported; open PixelStream on Roku first. See
+[control protocol and DIAL limitations](docs/protocol.md#pixelstream-receiver-discovery-and-m4-status).
+
+For an autonomous session, start PixelStream on the Roku and leave its
+**Ready to connect** screen visible. On Android, refresh discovery and tap the
+receiver marked available. Approve **Allow Once** on the TV, then approve the
+Android screen-capture prompt. The Android status should progress through
+Connecting, Awaiting TV Approval, Awaiting Screen Capture Permission, Starting
+Stream, and Streaming. Use Stop on either device to end the session. This path
+has passed protocol unit/build/static checks only; physical end-to-end Roku and
+Android validation is still required and is not claimed here.
 
 Build with `cd android && ./gradlew assembleDebug`; install with
 `adb install -r app/build/outputs/apk/debug/app-debug.apk`. Open PixelStream,

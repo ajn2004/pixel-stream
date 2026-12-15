@@ -56,6 +56,7 @@ class CaptureService : Service() {
     private var capturedWidth = 0
     private var capturedHeight = 0
     private var token = ""
+    private var controlSession: String? = null
     private var boundAddress: Inet4Address? = null
     private var encodeMillis = 0L
     private var jpegQuality = 80
@@ -78,6 +79,7 @@ class CaptureService : Service() {
     private var statsAt = 0L
     private var captureGeneration = 0L
     @Volatile private var sessionActive = false
+    @Volatile private var endpointServerReady = false
     private var terminationLogged = false
     private val capturedCount = AtomicLong()
     private val encodedCount = AtomicLong()
@@ -97,6 +99,7 @@ class CaptureService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { stopSession("user requested stop"); return START_NOT_STICKY }
         if (projection != null) return START_STICKY
+        controlSession = intent?.getStringExtra(EXTRA_CONTROL_SESSION)
         terminationLogged = false
         if (executor.isShutdown) executor = Executors.newSingleThreadExecutor()
         val startingNotification = notification("Starting screen stream")
@@ -107,6 +110,7 @@ class CaptureService : Service() {
         val data = projectionData(intent)
         if (resultCode != Activity.RESULT_OK || data == null) { stopSession("screen capture permission was not granted"); return START_NOT_STICKY }
         try {
+            getSharedPreferences("session", MODE_PRIVATE).edit().putBoolean("capturing", true).apply()
             capturedCount.set(0); encodedCount.set(0); droppedCount.set(0); servedCount.set(0)
             targetFps = getSharedPreferences("session", MODE_PRIVATE).getInt("targetFps", 15).let {
                 if (it in listOf(10, 15, 20, 30)) it else 15
@@ -121,6 +125,9 @@ class CaptureService : Service() {
             captureThread = HandlerThread("pixelstream-capture").also { it.start() }
             captureHandler = Handler(captureThread!!.looper)
             sessionActive = true
+            endpointServerReady = false
+            getSharedPreferences("session", MODE_PRIVATE).edit()
+                .putBoolean("active", false).putBoolean("ready", false).remove("url").apply()
             token = ByteArray(24).also(random::nextBytes).joinToString("") { "%02x".format(it) }
             startedAt = SystemClock.elapsedRealtime()
             lastRequest = startedAt
@@ -307,6 +314,13 @@ class CaptureService : Service() {
                 latest.publish(bytes)
                 lastCapture.set(SystemClock.elapsedRealtime())
                 encodedCount.incrementAndGet()
+                val endpoint = streamUrl()
+                if (endpointServerReady && endpoint.isNotBlank() &&
+                    !getSharedPreferences("session", MODE_PRIVATE).getBoolean("ready", false)) {
+                    getSharedPreferences("session", MODE_PRIVATE).edit()
+                        .putString("url", endpoint).putBoolean("active", true).putBoolean("ready", true).apply()
+                    Log.i(TAG, "Authenticated framebuffer endpoint is ready")
+                }
                 publishStats()
             } else droppedCount.incrementAndGet()
         } catch (e: Exception) {
@@ -346,7 +360,8 @@ class CaptureService : Service() {
             boundAddress = ip as Inet4Address
             http = FrameHttpServer(latest, token, { lastRequest = SystemClock.elapsedRealtime() }, ::onServed)
                 .also { it.start(socket) }
-            getSharedPreferences("session", MODE_PRIVATE).edit().putString("url", streamUrl()).putBoolean("active", true).apply()
+            endpointServerReady = true
+            getSharedPreferences("session", MODE_PRIVATE).edit().putBoolean("active", false).putBoolean("ready", false).apply()
             refreshNotification()
         } catch (e: Exception) { logError("HTTP server startup failed", e); stopSession("HTTP server startup failed") }
     }
@@ -440,17 +455,22 @@ class CaptureService : Service() {
     }
 
     @Synchronized private fun stopSession(reason: String) {
+        ReceiverControl.instance.stopForSession(reason, controlSession)
         if (!terminationLogged) {
             try { Log.i(TAG, "Session termination: $reason") } catch (_: RuntimeException) {}
             terminationLogged = true
         }
-        if (!sessionActive && projection == null && http == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return }
+        if (!sessionActive && projection == null && http == null) {
+            getSharedPreferences("session", MODE_PRIVATE).edit().putBoolean("capturing", false).apply()
+            stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return
+        }
         sessionActive = false
         handler.removeCallbacks(inactivityCheck)
         orientation?.disable(); orientation = null
         try { networkCallback?.let { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } } catch (_: Exception) {}
         networkCallback = null
         http?.close(); http = null
+        endpointServerReady = false
         boundAddress = null
         synchronized(readerLock) {
             captureGeneration++
@@ -459,7 +479,8 @@ class CaptureService : Service() {
         }
         projection?.unregisterCallback(projectionCallback); projection?.stop(); projection = null
         latest.clear()
-        getSharedPreferences("session", MODE_PRIVATE).edit().remove("url").putBoolean("active", false).apply()
+        getSharedPreferences("session", MODE_PRIVATE).edit().remove("url")
+            .putBoolean("active", false).putBoolean("ready", false).putBoolean("capturing", false).apply()
         synchronized(frameLock) { pendingFrame = null }
         executor.shutdownNow()
         captureThread?.quitSafely(); captureThread = null; captureHandler = null
@@ -481,6 +502,7 @@ class CaptureService : Service() {
         const val ACTION_STOP = "org.pixelstream.STOP"
         const val EXTRA_RESULT = "resultCode"
         const val EXTRA_DATA = "projectionData"
+        const val EXTRA_CONTROL_SESSION = "controlSession"
         const val PORT = 8766
         private const val NOTIFICATION_ID = 8766
         private const val CHANNEL = "pixelstream_capture"

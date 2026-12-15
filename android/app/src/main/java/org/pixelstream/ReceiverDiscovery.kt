@@ -64,8 +64,9 @@ object ReceiverDiscovery {
                     val info = deviceInfo(host)
                     val id = advertisedId?.takeIf { it.isNotBlank() && it.length <= 128 }
                         ?: info?.first ?: host
-                    results[id] = Receiver(id, info?.second ?: "Roku", host,
+                    val receiver = Receiver(id, info?.second ?: "Roku", host,
                         resolution = info?.third ?: "Unknown")
+                    results[id] = receiver.copy(available = ReceiverControl.probe(receiver))
                 } catch (_: SocketTimeoutException) {
                     // Recheck the monotonic deadline; the receive loop is intentionally bounded.
                 }
