@@ -39,6 +39,14 @@ class ReceiverLaunchContractTests(unittest.TestCase):
         self.assertIn('key + "=<redacted>"', debug)
         self.assertNotIn("args[key]", debug)
 
+    def test_frame_requests_preserve_queries_and_format_sequence(self):
+        request = SCENE.split("sub requestFrame()", 1)[1].split(
+            "sub onFrameLoaded()", 1
+        )[0]
+        self.assertIn('separator = "&"', request)
+        self.assertIn("m.frameSeq.ToStr()", request)
+        self.assertNotIn("StrI(m.frameSeq)", request)
+
 
 if __name__ == "__main__":
     unittest.main()

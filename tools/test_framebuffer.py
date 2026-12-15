@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 import threading
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 
 class LatestFrame:
@@ -59,6 +60,8 @@ def main():
                         help="FFmpeg MJPEG qscale, 2 (best) through 31")
     parser.add_argument("--fps", type=float, default=15)
     parser.add_argument("--port", type=int, default=8766)
+    parser.add_argument("--verbose", action="store_true",
+                        help="log HTTP requests and served-frame details")
     args = parser.parse_args()
     if not (160 <= args.width <= 3840 and 120 <= args.height <= 2160):
         parser.error("resolution must be between 160x120 and 3840x2160")
@@ -76,7 +79,7 @@ def main():
     size = f"{args.width}x{args.height}"
     fps = f"{args.fps:g}"
     filters = (
-        f"drawtext=text='%{{localtime}}.%{{eif\\:mod(t*1000,1000)\\:d\\:3}}  frame\\:%{{n}}':"
+        f"drawtext=text='%{{localtime\\:%Y-%m-%d_%H-%M-%S.%3N}}  frame\\:%{{n}}':"
         "x=24:y=24:fontsize=32:fontcolor=white:"
         "box=1:boxcolor=black@0.7"
     )
@@ -111,13 +114,40 @@ def main():
     reader.start()
 
     class Handler(http.server.BaseHTTPRequestHandler):
+        def log_response(self, status, sequence, size):
+            if not args.verbose:
+                return
+            parsed = urlsplit(self.path)
+            safe_query = urlencode([
+                (key, value if key == "seq" else "<redacted>")
+                for key, value in parse_qsl(parsed.query, keep_blank_values=True)
+            ])
+            safe_path = parsed.path + (("?" + safe_query) if safe_query else "")
+            print(
+                f"HTTP {self.client_address[0]} \"{self.command} {safe_path}\" "
+                f"{status} frame_sequence={sequence} response_bytes={size}",
+                file=sys.stderr, flush=True,
+            )
+
         def do_GET(self):
             if self.path.split("?", 1)[0] != "/frame.jpg":
-                self.send_error(404)
+                body = b"Not found\n"
+                self.send_response(404)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                self.log_response(404, 0, len(body))
                 return
             data, sequence = latest.snapshot()
             if data is None:
-                self.send_error(503, "Frame not ready")
+                body = b"Frame not ready\n"
+                self.send_response(503)
+                self.send_header("Content-Type", "text/plain")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                self.log_response(503, 0, len(body))
                 return
             self.send_response(200)
             self.send_header("Content-Type", "image/jpeg")
@@ -127,6 +157,7 @@ def main():
             self.send_header("X-Frame-Sequence", str(sequence))
             self.end_headers()
             self.wfile.write(data)
+            self.log_response(200, sequence, len(data))
 
         def log_message(self, *_):
             pass

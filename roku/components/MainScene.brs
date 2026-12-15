@@ -14,6 +14,10 @@ sub init()
 end sub
 
 sub onLaunchRequest()
+    m.debugFrame = false
+    if m.top.launchArgs <> invalid and m.top.launchArgs.DoesExist("dev") then
+        m.debugFrame = m.top.launchArgs.dev = "true"
+    end if
     result = ResolveLaunch(m.top.launchArgs)
     if result.error <> "" then
         m.status.text = result.error
@@ -164,11 +168,31 @@ sub requestFrame()
     m.frameTarget = m.frameA
     if m.frameA.visible then m.frameTarget = m.frameB
     m.frameOutstanding = true
-    m.frameTarget.uri = m.frameBase + "?seq=" + StrI(m.frameSeq)
+    requestUrl = m.frameBase
+    fragment = ""
+    hash = Instr(1, requestUrl, "#")
+    if hash > 0 then
+        fragment = Mid(requestUrl, hash)
+        requestUrl = Left(requestUrl, hash - 1)
+    end if
+    separator = "?"
+    if Instr(1, requestUrl, "?") > 0 then separator = "&"
+    if Right(requestUrl, 1) = "?" or Right(requestUrl, 1) = "&" then separator = ""
+    requestUrl = requestUrl + separator + "seq=" + m.frameSeq.ToStr() + fragment
+    if m.debugFrame then
+        print "PixelStream Poster URI: " + RedactFrameUri(requestUrl) + _
+            " sequence=" + m.frameSeq.ToStr()
+    end if
+    m.frameTarget.uri = requestUrl
 end sub
 
 sub onFrameLoaded()
     if not m.frameOutstanding then return
+    if m.debugFrame then
+        print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + _
+            " uri=" + RedactFrameUri(m.frameTarget.uri) + _
+            " sequence=" + m.frameSeq.ToStr()
+    end if
     if m.frameTarget.loadStatus = "ready" then
         m.frameA.visible = (m.frameTarget = m.frameA)
         m.frameB.visible = (m.frameTarget = m.frameB)
@@ -192,6 +216,12 @@ sub onFrameLoaded()
         m.frameTimer.control = "start"
     end if
 end sub
+
+function RedactFrameUri(uri as String) as String
+    query = Instr(1, uri, "?")
+    if query = 0 then return uri
+    return Left(uri, query) + "<redacted>"
+end function
 
 sub onFrameTimer()
     requestFrame()

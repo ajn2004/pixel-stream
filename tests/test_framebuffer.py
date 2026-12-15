@@ -15,7 +15,7 @@ SCRIPT = os.path.join(os.path.dirname(__file__), "..", "tools", "test_framebuffe
 
 @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required")
 class FramebufferTests(unittest.TestCase):
-    def test_latest_jpeg_is_served_without_caching(self):
+    def test_multiple_served_jpegs_decode_and_sequence_advances(self):
         port = 20000 + os.getpid() % 1000
         process = subprocess.Popen(
             [sys.executable, SCRIPT, "--width", "320", "--height", "240",
@@ -27,16 +27,29 @@ class FramebufferTests(unittest.TestCase):
             deadline = time.monotonic() + 12
             while time.monotonic() < deadline:
                 try:
-                    with urlopen(f"http://127.0.0.1:{port}/frame.jpg", timeout=2) as response:
-                        frame = response.read()
-                        self.assertEqual(response.headers.get_content_type(), "image/jpeg")
-                        self.assertIn("no-store", response.headers["Cache-Control"])
-                        first_sequence = int(response.headers["X-Frame-Sequence"])
-                    time.sleep(0.5)
-                    with urlopen(f"http://127.0.0.1:{port}/frame.jpg", timeout=2) as response:
-                        second_sequence = int(response.headers["X-Frame-Sequence"])
-                    self.assertTrue(frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9"))
-                    self.assertGreater(second_sequence, first_sequence)
+                    frames = []
+                    sequences = []
+                    for request_sequence in range(3):
+                        with urlopen(
+                            f"http://127.0.0.1:{port}/frame.jpg?seq={request_sequence}",
+                            timeout=2,
+                        ) as response:
+                            frame = response.read()
+                            self.assertEqual(response.headers.get_content_type(), "image/jpeg")
+                            self.assertIn("no-store", response.headers["Cache-Control"])
+                            frames.append(frame)
+                            sequences.append(int(response.headers["X-Frame-Sequence"]))
+                        time.sleep(0.3)
+                    self.assertEqual(sequences, sorted(set(sequences)))
+                    for frame in frames:
+                        self.assertTrue(frame.startswith(b"\xff\xd8") and frame.endswith(b"\xff\xd9"))
+                        decoded = subprocess.run(
+                            ["ffmpeg", "-v", "error", "-f", "image2pipe",
+                             "-vcodec", "mjpeg", "-i", "pipe:0", "-frames:v", "1",
+                             "-f", "null", "-"],
+                            input=frame, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        )
+                        self.assertEqual(decoded.returncode, 0, decoded.stderr.decode(errors="replace"))
                     return
                 except HTTPError as error:
                     error.close()
