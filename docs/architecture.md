@@ -128,6 +128,11 @@ bandwidth during that test. The receiver's memory display is an estimate for two
   official docs. No `dial_title` attribute is included.
 - Roku codec/profile/level, HLS segment, audio/video combination, and playback
   performance vary by model/OS; validate on actual target devices.
+- M2 display fit uses Roku's reported display size and SceneGraph `scaleToFit`
+  against the full screen bounds. Android API 34+ captured-content resize events
+  resize the existing reader/display; older versions retain orientation-based
+  resizing. Repeated physical rotation and device-specific scaling still require
+  hardware validation.
 - The demo is cleartext HTTP on a trusted LAN. Android requests require a
   random session token; this is not encryption or LAN-wide access control.
 - Android capture/encoding, receiver-driven stop timing and network behavior
@@ -167,3 +172,22 @@ latency, or ten-minute memory stability. Those require continuous screen motion
 and physical Android/Roku testing across 720p and 1080p. The current receiver
 continues to serialize its double-buffered Poster requests; a concurrent
 three-Poster experiment has not been validated or enabled.
+
+## M3 audio feasibility gate
+
+No Roku hardware/session was available for the requested SceneGraph `Audio`
+proof of concept. Continuous-format compatibility, startup/steady-state latency,
+buffering under simultaneous JPEG rendering, and A/V synchronization therefore
+have **not been measured**. Audio transport is intentionally not implemented:
+without those measurements there is no validated transport against which to
+design Android AAC/PCM capture, buffering, authentication, or synchronization.
+
+Before implementation, exercise continuous audio candidates from a desktop
+LAN sender through a SceneGraph `Audio` node while the existing double-buffered
+JPEG renderer is active. For each supported format record Roku model/OS,
+container/codec/sample rate/channels, startup latency, steady-state audio delay,
+underruns, and buffer/latency trend over at least five minutes. Then measure
+simultaneous flash + audible pulse A/V offset with a high-frame-rate camera;
+repeat video-only and audio-plus-video. Do not change the framebuffer video
+architecture unless these results show Roku audio buffering cannot meet the
+100 ms synchronization target.
