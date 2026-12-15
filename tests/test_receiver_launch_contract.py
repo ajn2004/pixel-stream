@@ -11,6 +11,28 @@ MANIFEST = (ROOT / "roku/manifest").read_text()
 
 
 class ReceiverLaunchContractTests(unittest.TestCase):
+    def test_approval_decision_is_committed_once_before_dialog_dismissal(self):
+        decision = SCENE.split("sub decideApproval", 1)[1].split(
+            "function IsAuthenticatedFramebufferUrl", 1
+        )[0]
+        self.assertLess(
+            decision.index("m.approvalPending = false"),
+            decision.index("m.top.dialog = invalid"),
+        )
+        self.assertEqual(decision.count("m.top.controlReply ="), 2)
+        approved = decision.split("if approved then", 1)[1].split(
+            "else", 1
+        )[0]
+        self.assertNotIn('m.pendingSession = ""', approved)
+        self.assertIn("dialog.unobserveField(\"buttonSelected\")", decision)
+        self.assertIn("m.top.dialog <> m.approvalDialog", SCENE)
+
+    def test_decline_cancel_and_timeout_release_control_session(self):
+        self.assertIn('if kind <> "APPROVED" then', MAIN)
+        self.assertIn('SendControl(connections[key].socket, "ERROR"', MAIN)
+        self.assertIn("connections[key].socket.Close()", MAIN)
+        self.assertIn('decideApproval(false, true)', SCENE)
+
     def test_url_validation_and_deep_link_parameters_are_present(self):
         resolve = SCENE.split("function ResolveLaunch", 1)[1].split(
             "function ValidateStreamUrl", 1

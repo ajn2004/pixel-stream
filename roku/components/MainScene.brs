@@ -70,7 +70,7 @@ sub onControlInput()
         m.approvalDialog.title = "Allow screen mirroring?"
         m.approvalDialog.message = ["An Android device wants to mirror its screen to this Roku."]
         m.approvalDialog.buttons = ["Allow Once", "Decline"]
-        m.approvalDialog.observeField("buttonSelected", "onApprovalSelected")
+        m.approvalDialog.observeFieldScoped("buttonSelected", "onApprovalSelected")
         m.top.dialog = m.approvalDialog
         print "PixelStream control: approval dialog shown; Allow Once focused"
         return
@@ -94,37 +94,39 @@ sub onControlInput()
 end sub
 
 sub onApprovalSelected()
-    if not m.approvalPending then return
+    if not m.approvalPending or m.top.dialog <> m.approvalDialog then return
     selected = m.approvalDialog.buttonSelected
     print "PixelStream control: approval buttonSelected=" + selected.ToStr()
-    m.top.dialog = invalid
-    if selected = 0 then
-        m.sessionApproved = true
-        m.approvalPending = false
-        m.status.text = "Approved — waiting for Android screen capture"
-        m.top.controlReply = { type: "APPROVED", session: m.pendingSession }
-        print "PixelStream control: connection approved"
-    else
-        declineApproval()
-    end if
+    decideApproval(selected = 0, true)
 end sub
 
 sub onDialogChanged()
     if m.approvalPending and m.top.dialog = invalid then
         print "PixelStream control: approval dialog dismissed without a selection"
-        declineApproval()
+        decideApproval(false, false)
     end if
 end sub
 
-sub declineApproval()
+sub decideApproval(approved as Boolean, dismissDialog as Boolean)
     if not m.approvalPending then return
     session = m.pendingSession
+    dialog = m.approvalDialog
+    ' Commit state before changing Scene.dialog; that change invokes onDialogChanged.
     m.approvalPending = false
-    m.sessionApproved = false
-    m.pendingSession = ""
-    m.status.text = "PixelStream: ready to connect"
-    m.top.controlReply = { type: "DECLINED", session: session }
-    print "PixelStream control: connection declined"
+    m.sessionApproved = approved
+    if not approved then m.pendingSession = ""
+    if approved then
+        m.status.text = "Approved — waiting for Android screen capture"
+        m.top.controlReply = { type: "APPROVED", session: session }
+        print "PixelStream control: connection approved"
+    else
+        m.status.text = "PixelStream: ready to connect"
+        m.top.controlReply = { type: "DECLINED", session: session }
+        print "PixelStream control: connection declined"
+    end if
+    if dialog <> invalid then dialog.unobserveField("buttonSelected")
+    if dismissDialog and m.top.dialog = dialog then m.top.dialog = invalid
+    m.approvalDialog = invalid
 end sub
 
 function IsAuthenticatedFramebufferUrl(url as String) as Boolean
@@ -167,6 +169,11 @@ end function
 
 sub stopControlledSession(disconnected as Boolean)
     if m.approvalPending then
+        m.approvalPending = false
+        m.sessionApproved = false
+        m.pendingSession = ""
+        if m.approvalDialog <> invalid then m.approvalDialog.unobserveField("buttonSelected")
+        m.approvalDialog = invalid
         m.top.dialog = invalid
     end if
     m.frameTimer.control = "stop"
@@ -451,8 +458,7 @@ end sub
 function onKeyEvent(key as String, press as Boolean) as Boolean
     if press and key = "back" and m.approvalPending then
         print "PixelStream control: approval cancelled with Back"
-        declineApproval()
-        m.top.dialog = invalid
+        decideApproval(false, true)
         return true
     end if
     if press and (key = "back" or key = "home") then
