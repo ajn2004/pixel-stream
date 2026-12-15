@@ -1,6 +1,7 @@
 """Regression guards for the BrightScript receiver launch contract."""
 
 import pathlib
+import re
 import unittest
 
 
@@ -25,13 +26,20 @@ class ReceiverLaunchContractTests(unittest.TestCase):
         )[0]
         self.assertNotIn('m.pendingSession = ""', approved)
         self.assertIn("dialog.unobserveField(\"buttonSelected\")", decision)
-        self.assertIn("m.top.dialog <> m.approvalDialog", SCENE)
+        self.assertIn("m.top.dialog.isSameNode(m.approvalDialog)", SCENE)
 
     def test_decline_cancel_and_timeout_release_control_session(self):
         self.assertIn('if kind <> "APPROVED" then', MAIN)
         self.assertIn('SendControl(connections[key].socket, "ERROR"', MAIN)
         self.assertIn("connections[key].socket.Close()", MAIN)
         self.assertIn('decideApproval(false, true)', SCENE)
+
+    def test_scenegraph_nodes_are_not_compared_with_equality_operators(self):
+        for path in (ROOT / "roku").rglob("*.brs"):
+            source = path.read_text()
+            for line_number, line in enumerate(source.splitlines(), 1):
+                if re.search(r"\bif\s+(?:m\.(?:top|player|frame[A-Za-z]+|approvalDialog)|dialog|node|poster)\s*(?:=|<>)\s*(?:m\.|dialog\b|node\b|poster\b)", line, re.IGNORECASE):
+                    self.fail(f"Possible SceneGraph node equality at {path}:{line_number}: {line}")
 
     def test_url_validation_and_deep_link_parameters_are_present(self):
         resolve = SCENE.split("function ResolveLaunch", 1)[1].split(

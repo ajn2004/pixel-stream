@@ -9,6 +9,8 @@ PixelStream is a local-network-only phone-to-Roku mirroring project.
 - Before completing any Roku-related task, run `npm run check:roku` to validate
   native BrightScript syntax. BrighterScript is a development-only syntax
   checker; do not use its language extensions or transpilation.
+- Never compare two `roSGNode` objects using `=` or `<>`. Validate both
+  references against `invalid` first, then compare them with `isSameNode()`.
 - Never check in device addresses, passwords, credentials, or generated packages.
 - Treat Roku DIAL behavior as unsupported unless verified against authoritative
   documentation and real hardware. Do not use ECP as a production mobile launch

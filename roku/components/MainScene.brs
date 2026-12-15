@@ -94,7 +94,10 @@ sub onControlInput()
 end sub
 
 sub onApprovalSelected()
-    if not m.approvalPending or m.top.dialog <> m.approvalDialog then return
+    if not m.approvalPending then return
+    if m.top.dialog = invalid then return
+    if m.approvalDialog = invalid then return
+    if not m.top.dialog.isSameNode(m.approvalDialog) then return
     selected = m.approvalDialog.buttonSelected
     print "PixelStream control: approval buttonSelected=" + selected.ToStr()
     decideApproval(selected = 0, true)
@@ -125,7 +128,9 @@ sub decideApproval(approved as Boolean, dismissDialog as Boolean)
         print "PixelStream control: connection declined"
     end if
     if dialog <> invalid then dialog.unobserveField("buttonSelected")
-    if dismissDialog and m.top.dialog = dialog then m.top.dialog = invalid
+    if dismissDialog and m.top.dialog <> invalid and dialog <> invalid then
+        if m.top.dialog.isSameNode(dialog) then m.top.dialog = invalid
+    end if
     m.approvalDialog = invalid
 end sub
 
