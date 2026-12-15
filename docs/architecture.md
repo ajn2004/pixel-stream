@@ -1,4 +1,4 @@
-# Milestone 0 architecture
+# PixelStream architecture
 
 ```text
 Linux workstation
@@ -11,7 +11,7 @@ Linux workstation
 Roku SceneGraph Video node <- validated stream URL
 ```
 
-Experimental framebuffer mode uses FFmpeg JPEG image2pipe output, retaining
+The workstation framebuffer harness uses FFmpeg JPEG image2pipe output, retaining
 only the latest complete JPEG in memory, and an HTTP `GET /frame.jpg` endpoint.
 The Roku receiver uses two Poster nodes, loading the hidden one and swapping
 only after decode success. Sequence query parameters defeat intermediary image
@@ -19,9 +19,19 @@ caches; each image request is serialized. Select it with `mode=framebuffer` and
 a `/frame.jpg` URL. If mode is absent, `/frame.jpg` selects framebuffer and
 other paths select HLS. HLS remains the default route.
 
-Milestone 0 tests receiver playback from a workstation-generated H.264 HLS
-stream. It does not implement phone capture, Android foreground services, Roku
-control/session authentication, or end-to-end screen mirroring.
+Milestone 1 Android sender runs a MediaProjection foreground service, VirtualDisplay
+and ImageReader. Frames are cropped for row/pixel stride, scaled to at most
+1280x720 (or 720x1280), then encoded as quality-80 JPEG on a worker thread. A
+single replaceable latest-frame slot feeds an embedded HTTP server on TCP 8766;
+no history, disk writes, or external service is involved. Each session has a
+random token required as `?token=...`; sequence cache-buster parameters remain
+accepted. The app displays the session URL for manual use with the existing Roku
+development launch command; automatic Roku launch is out of scope.
+
+The listener uses the active Wi-Fi link address and capture stops on projection
+revocation, network loss, notification/app Stop, or receiver inactivity after
+an initial connection grace period. Orientation changes reconfigure the
+existing VirtualDisplay, not a second display for the same projection token.
 
 The stream URL is accepted only as an HTTP(S) URL with a hostname and no
 embedded credentials; launch parameters are length bounded. The optional
@@ -98,11 +108,11 @@ decode/display; it is not a phone screen-capture latency measurement.
    median and p95 latency, displayed FPS, and any stalls or memory warnings.
    Repeat the HLS test separately as a baseline.
 
-Performance targets (not verified): below 500 ms end-to-end latency and at
-least 15 effective FPS. Existing hardware results apply only to HLS: about
-6–7 seconds minimum with 1-second segments and playlist size 3. Framebuffer
-latency, sustained frame rate, and texture-memory behavior have not yet been
-measured on Roku hardware. The receiver's memory display is an estimate for two
+Validated hardware: Roku framebuffer playback from workstation JPEG at
+1280x720/15 FPS showed approximately 500 ms latency; HLS showed approximately
+6–7 seconds. Android capture/encoding and end-to-end performance require fresh
+physical-device testing. Record encode time, served FPS and approximate
+bandwidth during that test. The receiver's memory display is an estimate for two
 1920x1080 RGBA textures, not an OS-reported allocation.
 
 ## Unsupported / assumptions requiring hardware
@@ -112,12 +122,22 @@ measured on Roku hardware. The receiver's memory display is an estimate for two
   official docs. No `dial_title` attribute is included.
 - Roku codec/profile/level, HLS segment, audio/video combination, and playback
   performance vary by model/OS; validate on actual target devices.
-- The demo is cleartext HTTP on a trusted LAN and has no session authentication.
-- Roku framebuffer decoding performance, remote termination, reconnect
-  semantics, and background behavior require hardware validation. Android
-  capture/encoding is not implemented.
+- The demo is cleartext HTTP on a trusted LAN. Android requests require a
+  random session token; this is not encryption or LAN-wide access control.
+- Android capture/encoding, receiver-driven stop timing and network behavior
+  require physical-device validation.
 - A browser-based text entry UI for stream URLs is intentionally omitted;
   set the manual fallback and reinstall for a simple physical-device test.
 - The workstation HLS integration test does not validate Roku decoding. Roku
   playback, installer success on each OS release, and DIAL behavior require
   physical-device testing.
+
+## Milestone 1 validation status
+
+Automated repository results: workstation Python tests and Roku static syntax
+validation are the reproducible checks for this milestone. Android JVM tests are
+provided for latest-frame replacement, HTTP headers/authentication, and idle
+lifecycle timing, but require a working Android SDK/JDK build environment.
+Physical Android capture, encode timing, served FPS/bandwidth and end-to-end
+latency have not been measured as part of this change. Previously reported Roku
+framebuffer figures used the workstation-generated source, not this Android app.

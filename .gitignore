@@ -1,21 +1,7 @@
-# Local configuration and secrets
-.env
-.env.*
-!.env.example
-*.local
-
-# Generated packages and stream content
+android/.gradle/
+android/local.properties
+android/**/build/
+android/.idea/
 node_modules/
-out/
-*.zip
-*.ts
-*.m3u8
-
-# Python
 __pycache__/
-*.py[cod]
-
-# Editors / OS
-.idea/
-.vscode/
-.DS_Store
+.env

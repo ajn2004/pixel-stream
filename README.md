@@ -3,7 +3,8 @@
 PixelStream is a lightweight, local-network-only project to mirror a Google
 Pixel screen to a Roku. This repository currently contains **Milestone 0 only**:
 a Linux workstation proof of concept for Roku discovery, receiver sideloading,
-HLS playback, and experimental JPEG framebuffer playback. There is no Android app yet.
+HLS playback, and experimental JPEG framebuffer playback, plus a native Android
+sender for screen capture and JPEG framebuffer streaming.
 
 ## Milestone 0 setup
 
@@ -78,7 +79,7 @@ parameters. That remains an open question and is not used here.
 See [architecture](docs/architecture.md), [protocol notes](docs/protocol.md),
 and the [manual integration checklist](docs/architecture.md#manual-integration-checklist).
 
-### Experimental framebuffer benchmark
+### Workstation framebuffer harness
 
 Start `python3 tools/test_framebuffer.py` (defaults: 1280x720, 15 FPS,
 port 8766) and package/install the receiver. Launch it with the launch
@@ -87,6 +88,31 @@ parameter `mode=framebuffer` and the URL
 `--quality` (FFmpeg qscale 2..31), `--fps` (1..30), and `--port`. See the
 manual benchmark in the architecture document. This is an experimental path;
 HLS remains available and unchanged.
+
+## Android sender (Milestone 1)
+
+Build with `cd android && ./gradlew assembleDebug`; install with
+`adb install -r app/build/outputs/apk/debug/app-debug.apk`. Open PixelStream,
+tap **Start Streaming**, approve Android screen capture, then copy the displayed
+session URL to the existing desktop development launch command above. Both
+devices must share a non-isolated Wi-Fi network. Treat the tokenized URL as
+private and stop the session when done. Capture defaults to 1280x720 (or
+720x1280), 15 FPS and JPEG quality 80. Frames are never persisted.
+
+To validate on a phone: run `adb devices`, install/open the debug APK, start a
+session and approve capture, then use the displayed URL in the workstation's
+existing `mode=framebuffer` development launch command. Confirm live picture,
+background operation and Stop from both notification and app; test Wi-Fi loss,
+screen rotation and repeated start/stop. The app reports approximate encode
+time, served FPS and bandwidth; record these with phone model/Android version,
+Wi-Fi conditions and observed Roku latency.
+
+Physical-device testing is still required for Android permission UX, sustained
+performance, networking and Roku interoperability; automated tests do not
+establish those behaviors.
+
+The local build environment must provide Android SDK platform/build tools 35
+and a Gradle-supported JDK. This repository does not check in a generated APK.
 
 ## Test status
 

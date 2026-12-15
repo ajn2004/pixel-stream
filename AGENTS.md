@@ -2,8 +2,8 @@
 
 PixelStream is a local-network-only phone-to-Roku mirroring project.
 
-- Milestone 0 is a Linux workstation proof of concept only. Do not add Android
-  application code until explicitly requested.
+- Milestone 1 includes the native Android screen-capture sender under `android/`;
+  retain the workstation harnesses as test tools and preserve the Roku receiver.
 - Keep Roku code native BrightScript/SceneGraph and tooling in Python's standard
   library plus ordinary system tools.
 - Before completing any Roku-related task, run `npm run check:roku` to validate
@@ -15,6 +15,9 @@ PixelStream is a local-network-only phone-to-Roku mirroring project.
   mechanism.
 - Validate and bound any externally supplied launch data. Do not log secrets.
 - Keep documentation explicit about what has and has not been tested on a Roku.
+- Android capture is local-network only; never transmit captured content to an
+  external service or persist frames. Distinguish automated tests from physical
+  device results.
 
 # Version Control
 - This repo is using JJ version control
