@@ -22,8 +22,9 @@ sub Main(args as Dynamic)
     scene = screen.CreateScene("MainScene")
     scene.launchArgs = SafeLaunchArgs(args)
     scene.launchSequence = 1
-    scene.observeField("controlReply", port)
     screen.Show()
+    observingControlReply = scene.observeField("controlReply", port)
+    print "PixelStream control: controlReply observer registered=" + BooleanText(observingControlReply)
 
     connections = {}
     candidateID = invalid
@@ -48,22 +49,65 @@ sub Main(args as Dynamic)
                 scene.launchSequence = scene.launchSequence + 1
             end if
         end if
-        if type(msg) = "roSGNodeEvent" and msg.GetField() = "controlReply" then
-            reply = msg.GetData()
-            if type(reply) = "roAssociativeArray" and reply.DoesExist("type") then
-                kind = reply.type
+        if type(msg) = "roSGNodeEvent" then
+            fieldName = msg.GetField()
+            print "PixelStream control: SceneGraph event field=" + fieldName
+            if LCase(fieldName) = "controlreply" then
+                reply = msg.GetData()
+                replyType = type(reply)
+                print "PixelStream control: controlReply dataType=" + replyType
+                kind = "<invalid>"
                 replySession = ""
-                if reply.DoesExist("session") then replySession = reply.session
-                if replySession = sessionID and sessionSocketID <> invalid then
-                    connection = connections[sessionSocketID.ToStr()]
+                validReply = false
+                if replyType = "roAssociativeArray" then
+                    if reply.DoesExist("type") then
+                        if type(reply.type) = "String" or type(reply.type) = "roString" then kind = reply.type
+                    end if
+                    if reply.DoesExist("session") then
+                        if type(reply.session) = "String" or type(reply.session) = "roString" then replySession = reply.session
+                    end if
+                    validReply = reply.DoesExist("type") and reply.DoesExist("session") and kind <> "<invalid>" and replySession <> ""
+                end if
+                sessionMatches = replySession = sessionID and sessionSocketID <> invalid
+                socketExists = false
+                socketKey = ""
+                if sessionSocketID <> invalid then
+                    socketKey = sessionSocketID.ToStr()
+                    socketExists = connections.DoesExist(socketKey)
+                end if
+                print "PixelStream control: response kind=" + kind + " sessionMatch=" + BooleanText(sessionMatches) + " socketExists=" + BooleanText(socketExists)
+                if not validReply then
+                    print "PixelStream control: invalid controlReply received; response not silently discarded"
+                    if sessionSocketID <> invalid and socketExists then
+                        SendControl(connections[socketKey].socket, "ERROR", sessionID, "Invalid receiver response", "")
+                        connections[socketKey].socket.Close()
+                        connections.Delete(socketKey)
+                        scene.controlIn = { type: "DISCONNECT", session: sessionID }
+                        sessionSocketID = invalid
+                        candidateID = invalid
+                        sessionID = ""
+                        awaitingStart = false
+                    end if
+                else if not sessionMatches then
+                    print "PixelStream control: stale or unmatched controlReply; response rejected"
+                else if not socketExists then
+                    print "PixelStream control: matching controlReply has no control socket"
+                    scene.controlIn = { type: "DISCONNECT", session: sessionID }
+                    sessionSocketID = invalid
+                    candidateID = invalid
+                    sessionID = ""
+                    awaitingStart = false
+                else
+                    kind = reply.type
+                    connection = connections[socketKey]
                     if kind = "APPROVED" or kind = "DECLINED" or kind = "ERROR" or kind = "BUSY" then
                         reason = ""
                         if reply.DoesExist("reason") then reason = reply.reason
-                        SendControl(connection.socket, kind, sessionID, reason, "")
-                        print "PixelStream control: receiver decision=" + kind
-                        if kind <> "APPROVED" then
+                        sent = SendControl(connection.socket, kind, sessionID, reason, "")
+                        print "PixelStream control: receiver decision=" + kind + " responseSent=" + BooleanText(sent)
+                        if kind <> "APPROVED" or not sent then
                             connection.socket.Close()
-                            connections.Delete(sessionSocketID.ToStr())
+                            connections.Delete(socketKey)
                             scene.controlIn = { type: "DISCONNECT", session: sessionID }
                             sessionSocketID = invalid
                             candidateID = invalid
@@ -71,9 +115,9 @@ sub Main(args as Dynamic)
                             awaitingStart = false
                         end if
                     else if kind = "STARTED" then
-                        SendControl(connection.socket, "STARTED", sessionID, "", "")
-                        awaitingStart = false
-                        print "PixelStream control: stream handoff acknowledged"
+                        sent = SendControl(connection.socket, "STARTED", sessionID, "", "")
+                        print "PixelStream control: stream handoff acknowledged responseSent=" + BooleanText(sent)
+                        if sent then awaitingStart = false
                     else if kind = "STOP" then
                         SendControl(connection.socket, "STOP", sessionID, "", "")
                         scene.controlIn = { type: "DISCONNECT", session: sessionID }
@@ -81,6 +125,9 @@ sub Main(args as Dynamic)
                         candidateID = invalid
                         sessionID = ""
                         awaitingStart = false
+                    else
+                        print "PixelStream control: unsupported controlReply kind=" + kind
+                        SendControl(connection.socket, "ERROR", sessionID, "Unsupported receiver response", "")
                     end if
                 end if
             end if
@@ -201,16 +248,36 @@ sub Main(args as Dynamic)
 end sub
 
 sub SendReady(socket as Object)
-    socket.SendStr("{""v"":1,""type"":""READY"",""service"":""pixelstream"",""name"":""PixelStream on Roku"",""controlPort"":8767}" + Chr(10))
+    payload = "{""v"":1,""type"":""READY"",""service"":""pixelstream"",""name"":""PixelStream on Roku"",""controlPort"":8767}" + Chr(10)
+    if not SendControlLine(socket, payload) then print "PixelStream control: readiness response send failed"
 end sub
 
-sub SendControl(socket as Dynamic, kind as String, session as String, reason as String, url as String)
-    if socket = invalid then return
+function SendControl(socket as Dynamic, kind as String, session as String, reason as String, url as String) as Boolean
+    if socket = invalid then return false
     encoded = "{""v"":1,""type"":""" + kind + """,""session"":""" + session + """"
     if reason <> "" then encoded = encoded + ",""reason"":""Connection was not accepted"""
     if url <> "" then encoded = encoded + ",""url"":""" + url + """"
-    socket.SendStr(encoded + "}" + Chr(10))
-end sub
+    return SendControlLine(socket, encoded + "}" + Chr(10))
+end function
+
+function SendControlLine(socket as Dynamic, payload as String) as Boolean
+    if socket = invalid then return false
+    if Right(payload, 1) <> Chr(10) then payload = payload + Chr(10)
+    sentTotal = 0
+    while sentTotal < Len(payload)
+        remaining = Len(payload) - sentTotal
+        sent = socket.SendStr(Mid(payload, sentTotal + 1))
+        print "PixelStream control: SendStr returned=" + sent.ToStr() + " remaining=" + remaining.ToStr()
+        if sent <= 0 then return false
+        sentTotal = sentTotal + sent
+    end while
+    return sentTotal = Len(payload)
+end function
+
+function BooleanText(value as Boolean) as String
+    if value then return "true"
+    return "false"
+end function
 
 sub CloseControlConnection(connections as Object, key as String, id as Integer, scene as Object, sessionSocketID as Dynamic, candidateID as Dynamic, sessionID as String)
     entry = connections[key]

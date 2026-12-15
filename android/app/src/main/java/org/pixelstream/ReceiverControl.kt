@@ -72,13 +72,20 @@ class ReceiverControl private constructor() {
                 send(JSONObject().put("v", PROTOCOL_VERSION).put("type", "CONNECT")
                     .put("session", sessionId).put("client", "Android"))
                 logInfo("control CONNECT sent; waiting for Roku approval")
-                val response = JSONObject(input.readLine()?.take(MAX_LINE) ?: error("Receiver closed while awaiting approval"))
-                require(response.optInt("v") == PROTOCOL_VERSION && response.optString("session") == sessionId) {
+                val responseLine = input.readLine()?.take(MAX_LINE)
+                    ?: error("Receiver closed while awaiting approval")
+                logInfo("control approval response received")
+                val response = JSONObject(responseLine)
+                val responseType = response.optString("type")
+                val responseSessionMatches = response.optString("session") == sessionId
+                logInfo("control approval response type=$responseType sessionMatch=$responseSessionMatches")
+                require(response.optInt("v") == PROTOCOL_VERSION && responseSessionMatches) {
                     "Invalid control response"
                 }
-                when (response.optString("type")) {
+                logInfo("control approval response validation=accepted")
+                when (responseType) {
                     "APPROVED" -> {
-                        logInfo("TV approved connection")
+                        logInfo("control APPROVED validated; starting MediaProjection handoff")
                         connected!!.soTimeout = 0
                         if (isCurrent(attempt)) callback.onApproved()
                         listenForReceiver(connected!!, input, callback, attempt)
