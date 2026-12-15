@@ -4,6 +4,16 @@ sub init()
     m.status = m.top.findNode("status")
     m.frameA = m.top.findNode("frameA")
     m.frameB = m.top.findNode("frameB")
+    info = CreateObject("roDeviceInfo")
+    size = info.GetDisplaySize()
+    m.screenWidth = Int(size.w)
+    m.screenHeight = Int(size.h)
+    m.player.width = m.screenWidth
+    m.player.height = m.screenHeight
+    m.frameA.width = m.screenWidth
+    m.frameA.height = m.screenHeight
+    m.frameB.width = m.screenWidth
+    m.frameB.height = m.screenHeight
     m.frameTimer = m.top.findNode("frameTimer")
     m.frameTimer.observeField("fire", "onFrameTimer")
     m.frameA.observeField("loadStatus", "onFrameLoaded")

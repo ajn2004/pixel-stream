@@ -5,9 +5,9 @@
     <field id="frameIntervalMs" type="integer" value="0" />
   </interface>
   <children>
-    <Video id="player" width="1920" height="1080" />
-    <Poster id="frameA" width="1920" height="1080" loadDisplayMode="scaleToFit" />
-    <Poster id="frameB" width="1920" height="1080" loadDisplayMode="scaleToFit" />
+    <Video id="player" />
+    <Poster id="frameA" loadDisplayMode="scaleToFit" />
+    <Poster id="frameB" loadDisplayMode="scaleToFit" />
     <Label id="status" translation="[80, 80]" text="PixelStream: waiting for a stream URL" />
     <Timer id="frameTimer" repeat="false" duration="0.067" />
   </children>

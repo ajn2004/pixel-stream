@@ -53,6 +53,8 @@ class CaptureService : Service() {
     private val lastQueuedAt = AtomicLong(0)
     private var width = 0
     private var height = 0
+    private var capturedWidth = 0
+    private var capturedHeight = 0
     private var token = ""
     private var boundAddress: Inet4Address? = null
     private var encodeMillis = 0L
@@ -127,6 +129,17 @@ class CaptureService : Service() {
             projection = manager.getMediaProjection(resultCode, data).also {
                 it.registerCallback(projectionCallback, handler)
             }
+            if (Build.VERSION.SDK_INT >= 34) {
+                projection?.registerCallback(object : MediaProjection.Callback() {
+                    override fun onCapturedContentResize(width: Int, height: Int) {
+                        if (width > 0 && height > 0) {
+                            capturedWidth = width
+                            capturedHeight = height
+                            configureDisplay()
+                        }
+                    }
+                }, handler)
+            }
             registerNetwork()
             configureDisplay()
             orientation = object : OrientationEventListener(this) {
@@ -142,8 +155,8 @@ class CaptureService : Service() {
 
     private fun displaySize(): Pair<Int, Int> {
         val metrics = resources.displayMetrics
-        val rawW = metrics.widthPixels.coerceAtLeast(1)
-        val rawH = metrics.heightPixels.coerceAtLeast(1)
+        val rawW = (capturedWidth.takeIf { it > 0 } ?: metrics.widthPixels).coerceAtLeast(1)
+        val rawH = (capturedHeight.takeIf { it > 0 } ?: metrics.heightPixels).coerceAtLeast(1)
         val maxW = if (profile == "1080p") 1920.0 else 1280.0
         val maxH = if (profile == "1080p") 1080.0 else 720.0
         val scale = min(1.0, min(maxW / rawW, maxH / rawH))
@@ -238,6 +251,7 @@ class CaptureService : Service() {
 
     private fun resizeExistingDisplay() {
         if (projection == null) return
+        if (Build.VERSION.SDK_INT >= 34 && capturedWidth > 0 && capturedHeight > 0) return
         val (w, h) = displaySize()
         if (w != width || h != height) configureDisplay()
     }
