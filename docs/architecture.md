@@ -20,13 +20,19 @@ a `/frame.jpg` URL. If mode is absent, `/frame.jpg` selects framebuffer and
 other paths select HLS. HLS remains the default route.
 
 Milestone 1 Android sender runs a MediaProjection foreground service, VirtualDisplay
-and ImageReader. Frames are cropped for row/pixel stride, scaled to at most
-1280x720 (or 720x1280), then encoded as quality-80 JPEG on a worker thread. A
+and ImageReader. Capture dimensions fit within 1920x1080 in either orientation.
+Frames are cropped for row/pixel stride, then encoded as JPEG on a worker thread.
+The default target is 15 FPS and quality 80; `session` preferences `targetFps`
+(10, 15, 20, or 30) and `jpegQuality` (40–95) configure subsequent sessions.
+A per-frame throttle acquires and closes discarded Images before copying pixels. A
 single replaceable latest-frame slot feeds an embedded HTTP server on TCP 8766;
 no history, disk writes, or external service is involved. Each session has a
 random token required as `?token=...`; sequence cache-buster parameters remain
 accepted. The app displays the session URL for manual use with the existing Roku
-development launch command; automatic Roku launch is out of scope.
+development launch command; automatic Roku launch is out of scope. Persistent
+notifications omit the ephemeral token-bearing URL. Roku system-generated texture
+warnings may still include the full Poster URI and session token; application
+logging redacts it, but the receiver cannot redact platform-generated warnings.
 
 The listener uses the active Wi-Fi link address and capture stops on projection
 revocation, network loss, notification/app Stop, or receiver inactivity after
@@ -141,3 +147,4 @@ lifecycle timing, but require a working Android SDK/JDK build environment.
 Physical Android capture, encode timing, served FPS/bandwidth and end-to-end
 latency have not been measured as part of this change. Previously reported Roku
 framebuffer figures used the workstation-generated source, not this Android app.
+Texture-cache growth during sustained Roku streaming remains unmeasured.

@@ -55,6 +55,10 @@ class CaptureService : Service() {
     private var token = ""
     private var boundAddress: Inet4Address? = null
     private var encodeMillis = 0L
+    private var jpegQuality = 80
+    private var targetFps = 15
+    private var reusableBitmap: Bitmap? = null
+    private val jpegOutput = ByteArrayOutputStream()
     private var servedFrames = 0L
     private var servedBytes = 0L
     private var statsAt = 0L
@@ -90,6 +94,10 @@ class CaptureService : Service() {
         if (resultCode != Activity.RESULT_OK || data == null) { stopSession("screen capture permission was not granted"); return START_NOT_STICKY }
         try {
             capturedCount.set(0); encodedCount.set(0); droppedCount.set(0); servedCount.set(0)
+            targetFps = getSharedPreferences("session", MODE_PRIVATE).getInt("targetFps", 15).let {
+                if (it in listOf(10, 15, 20, 30)) it else 15
+            }
+            jpegQuality = getSharedPreferences("session", MODE_PRIVATE).getInt("jpegQuality", 80).coerceIn(40, 95)
             lastDiagnosticsAt.set(0); lastStatsWriteAt.set(0)
             captureThread = HandlerThread("pixelstream-capture").also { it.start() }
             captureHandler = Handler(captureThread!!.looper)
@@ -119,7 +127,7 @@ class CaptureService : Service() {
         val metrics = resources.displayMetrics
         val rawW = metrics.widthPixels.coerceAtLeast(1)
         val rawH = metrics.heightPixels.coerceAtLeast(1)
-        val scale = min(1.0, min(1280.0 / maxOf(rawW, rawH), 720.0 / minOf(rawW, rawH)))
+        val scale = min(1.0, min(1920.0 / rawW, 1080.0 / rawH))
         return (rawW * scale).toInt().coerceAtLeast(1) to (rawH * scale).toInt().coerceAtLeast(1)
     }
 
@@ -145,6 +153,12 @@ class CaptureService : Service() {
                     reportFrameDiagnostics()
                     return@setOnImageAvailableListener
                 } ?: return@setOnImageAvailableListener
+                if (SystemClock.elapsedRealtime() - lastQueuedAt.get() < 1000L / targetFps) {
+                    image.close()
+                    droppedCount.incrementAndGet()
+                    reportFrameDiagnostics()
+                    return@setOnImageAvailableListener
+                }
                 val pixels = try {
                     synchronized(readerLock) {
                         if (!sessionActive || source !== reader) null else copyPixels(image, captureGeneration)
@@ -159,11 +173,6 @@ class CaptureService : Service() {
                     return@setOnImageAvailableListener
                 }
                 capturedCount.incrementAndGet()
-                if (SystemClock.elapsedRealtime() - lastQueuedAt.get() < FRAME_INTERVAL_MS) {
-                    droppedCount.incrementAndGet()
-                    reportFrameDiagnostics()
-                    return@setOnImageAvailableListener
-                }
                 lastQueuedAt.set(SystemClock.elapsedRealtime())
                 synchronized(frameLock) {
                     if (pendingFrame != null) droppedCount.incrementAndGet()
@@ -218,7 +227,8 @@ class CaptureService : Service() {
         var output: Bitmap? = null
         try {
             val paddedWidth = (frame.rowStride + frame.pixelStride - 1) / frame.pixelStride
-            padded = Bitmap.createBitmap(paddedWidth, frame.height, Bitmap.Config.ARGB_8888)
+            padded = reusableBitmap?.takeIf { it.width == paddedWidth && it.height == frame.height && !it.isRecycled }
+                ?: Bitmap.createBitmap(paddedWidth, frame.height, Bitmap.Config.ARGB_8888).also { reusableBitmap = it }
             padded.copyPixelsFromBuffer(ByteBuffer.wrap(frame.bytes))
             cropped = Bitmap.createBitmap(padded, frame.cropLeft, frame.cropTop, frame.cropWidth, frame.cropHeight)
             val targetW: Int
@@ -227,10 +237,9 @@ class CaptureService : Service() {
             output = if (cropped.width != targetW || cropped.height != targetH)
                 Bitmap.createScaledBitmap(cropped, targetW, targetH, true) else cropped
             val started = SystemClock.elapsedRealtimeNanos()
-            val bytes = ByteArrayOutputStream().use { stream ->
-                output!!.compress(Bitmap.CompressFormat.JPEG, 80, stream)
-                stream.toByteArray()
-            }
+            jpegOutput.reset()
+            output!!.compress(Bitmap.CompressFormat.JPEG, jpegQuality, jpegOutput)
+            val bytes = jpegOutput.toByteArray()
             encodeMillis = (SystemClock.elapsedRealtimeNanos() - started) / 1_000_000
             val isCurrent = synchronized(readerLock) { sessionActive && frame.generation == captureGeneration }
             if (isCurrent) {
@@ -246,7 +255,7 @@ class CaptureService : Service() {
         } finally {
             if (output != null && output !== cropped) output?.recycle()
             if (cropped != null && cropped !== padded) cropped?.recycle()
-            padded?.recycle()
+            if (padded !== reusableBitmap) padded?.recycle()
             reportFrameDiagnostics()
         }
     }
@@ -321,9 +330,8 @@ class CaptureService : Service() {
         )
         val stop = PendingIntent.getService(this, 1, Intent(this, CaptureService::class.java).setAction(ACTION_STOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-        val url = streamUrl()
         return Notification.Builder(this, CHANNEL).setContentTitle("PixelStream")
-            .setContentText(if (url.isEmpty()) text else "Streaming at $url")
+            .setContentText(text)
             .setSmallIcon(android.R.drawable.presence_video_online)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
             .setOngoing(true).build()
@@ -392,7 +400,6 @@ class CaptureService : Service() {
         private const val CHANNEL = "pixelstream_capture"
         private const val GRACE_MS = 120_000L
         private const val IDLE_MS = 15_000L
-        private const val FRAME_INTERVAL_MS = 1000L / 15L
         private const val DIAGNOSTICS_INTERVAL_MS = 5000L
         private const val STATS_WRITE_INTERVAL_MS = 5000L
     }

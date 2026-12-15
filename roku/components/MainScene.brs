@@ -18,6 +18,7 @@ sub onLaunchRequest()
     if m.top.launchArgs <> invalid and m.top.launchArgs.DoesExist("dev") then
         m.debugFrame = m.top.launchArgs.dev = "true"
     end if
+    m.verboseFrame = m.debugFrame
     result = ResolveLaunch(m.top.launchArgs)
     if result.error <> "" then
         m.status.text = result.error
@@ -181,23 +182,24 @@ sub requestFrame()
     if Instr(1, requestUrl, "?") > 0 then separator = "&"
     if Right(requestUrl, 1) = "?" or Right(requestUrl, 1) = "&" then separator = ""
     requestUrl = requestUrl + separator + "seq=" + m.frameSeq.ToStr() + fragment
-    print "PixelStream Poster request: " + RedactFrameUri(requestUrl) + " sequence=" + m.frameSeq.ToStr()
+    if m.verboseFrame then print "PixelStream Poster request: " + RedactFrameUri(requestUrl) + " sequence=" + m.frameSeq.ToStr()
     m.frameTarget.uri = requestUrl
 end sub
 
 sub onFrameLoaded()
     if not m.frameOutstanding then return
-    print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + " uri=" + RedactFrameUri(m.frameTarget.uri) + " sequence=" + m.frameSeq.ToStr()
+    if m.verboseFrame then print "PixelStream Poster loadStatus=" + m.frameTarget.loadStatus + " uri=" + RedactFrameUri(m.frameTarget.uri) + " sequence=" + m.frameSeq.ToStr()
     if m.frameTarget.loadStatus = "ready" then
         m.frameA.visible = m.frameTarget.isSameNode(m.frameA)
         m.frameB.visible = m.frameTarget.isSameNode(m.frameB)
         m.frameOutstanding = false
         m.frameDisplayed = m.frameDisplayed + 1
         elapsed = m.frameStarted.TotalMilliseconds()
-        if elapsed > 0 then
+        if elapsed > 0 and m.debugFrame then
             fps = Int(m.frameDisplayed * 1000 / elapsed)
             m.status.text = "Framebuffer " + StrI(fps) + " FPS; ~16 MB texture buffers"
         end if
+        if not m.debugFrame then m.status.text = ""
         if m.frameIntervalMs = 0 then
             requestFrame()
         else
