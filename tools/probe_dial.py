@@ -6,10 +6,11 @@ device does not establish support for arbitrary sideloaded channels.
 """
 
 import argparse
+import ipaddress
 import socket
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
 
@@ -21,6 +22,55 @@ SEARCH = (
     "MX: 2\r\n"
     "ST: urn:dial-multiscreen-org:service:dial:1\r\n\r\n"
 ).encode("ascii")
+
+
+def parse_ssdp_response(data):
+    """Extract LOCATION and USN from a valid SSDP response."""
+    lines = data.decode("iso-8859-1", "replace").splitlines()
+    if not lines or not lines[0].upper().startswith("HTTP/1."):
+        return None
+    try:
+        if int(lines[0].split()[1]) != 200:
+            return None
+    except (IndexError, ValueError):
+        return None
+    headers = {}
+    for line in lines[1:]:
+        if ":" in line:
+            key, value = line.split(":", 1)
+            headers[key.strip().lower()] = value.strip()
+    location = headers.get("location")
+    return {"location": location, "usn": headers.get("usn", "")} if location else None
+
+
+def validate_device_url(url, source):
+    """Require an HTTP(S) URL whose literal IP is the SSDP sender."""
+    try:
+        parsed = urlparse(url)
+        endpoint = ipaddress.ip_address(parsed.hostname)
+        sender = ipaddress.ip_address(source)
+    except (TypeError, ValueError):
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and not parsed.username
+        and not parsed.password
+        and endpoint == sender
+    )
+
+
+def fetch_application_url(location, source, opener=None):
+    """GET the SSDP LOCATION and validate its Application-URL response header."""
+    if not validate_device_url(location, source):
+        raise ValueError("LOCATION is not an HTTP(S) endpoint on the SSDP sender")
+    open_url = opener or urlopen
+    with open_url(location, timeout=4) as response:
+        application_url = response.headers.get("Application-URL")
+    if not application_url:
+        raise ValueError("device description response has no Application-URL header")
+    if not validate_device_url(application_url, source):
+        raise ValueError("Application-URL is not an HTTP(S) endpoint on the SSDP sender")
+    return application_url.rstrip("/") + "/"
 
 
 def find_dial_devices(timeout):
@@ -35,18 +85,18 @@ def find_dial_devices(timeout):
                 data, address = sock.recvfrom(8192)
             except socket.timeout:
                 continue
-            headers = {}
-            for line in data.decode("iso-8859-1", "replace").splitlines()[1:]:
-                if ":" in line:
-                    key, value = line.split(":", 1)
-                    headers[key.strip().lower()] = value.strip()
-            if headers.get("location") and headers.get("application-url"):
-                base = headers["application-url"].rstrip("/") + "/"
+            response = parse_ssdp_response(data)
+            if response:
+                try:
+                    base = fetch_application_url(response["location"], address[0])
+                except (OSError, URLError, ValueError, TimeoutError) as error:
+                    print(f"Skipping DIAL advertisement from {address[0]}: {error}")
+                    continue
                 results[base] = {
                     "source": address[0],
-                    "location": headers["location"],
+                    "location": response["location"],
                     "application_url": base,
-                    "usn": headers.get("usn", ""),
+                    "usn": response["usn"],
                 }
     finally:
         sock.close()
@@ -68,8 +118,9 @@ def main():
 
     devices = find_dial_devices(args.timeout)
     if not devices:
-        print("No DIAL SSDP advertisements with Application-URL found. "
-              "Check same-LAN multicast/firewall and Roku support.")
+        print("No valid DIAL devices found from SSDP LOCATION and the "
+              "device-description Application-URL header. Check the LAN, "
+              "multicast/firewall, and device support.")
         return 1
     failures = 0
     for device in devices:
