@@ -47,6 +47,29 @@ and app-resource lookup. `--launch` makes an explicit **bare** DIAL launch
 attempt with no launch URL. It is an experimental probe, not a production
 mobile mechanism; the result is device/app-specific.
 
+For development-only ECP testing, replace the sample IPs below. The URL in
+`contentId` is percent-encoded. Cold launch (stop the app first):
+
+```sh
+ROKU_IP=192.168.1.50
+curl -i -X POST \
+  "http://${ROKU_IP}:8060/launch/dev?contentId=http%3A%2F%2F192.168.1.20%3A8766%2Fframe.jpg&mediaType=video&mode=framebuffer&dev=true"
+```
+
+Warm launch (leave the app running; this sends the same parameters as an input-launch event):
+
+```sh
+ROKU_IP=192.168.1.50
+curl -i -X POST \
+  "http://${ROKU_IP}:8060/launch/dev?contentId=http%3A%2F%2F192.168.1.20%3A8766%2Fframe.jpg&mediaType=video&mode=framebuffer&dev=true"
+```
+
+For HLS, replace the encoded contentId with
+`http%3A%2F%2F192.168.1.20%3A8765%2Fstream.m3u8` and set `mode=hls` (or omit
+mode; non-framebuffer paths default to HLS). A 200 response confirms only that
+ECP accepted the request; check the Roku screen and development logs to confirm
+launch handling.
+
 The deployment script packages and uploads the app using the Roku developer
 installer. Roku's documented DIAL behavior does not establish that a custom
 sideloaded app is DIAL-launchable or that DIAL transfers arbitrary app launch

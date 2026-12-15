@@ -16,7 +16,8 @@ only the latest complete JPEG in memory, and an HTTP `GET /frame.jpg` endpoint.
 The Roku receiver uses two Poster nodes, loading the hidden one and swapping
 only after decode success. Sequence query parameters defeat intermediary image
 caches; each image request is serialized. Select it with `mode=framebuffer` and
-a `/frame.jpg` URL. HLS remains the default route.
+a `/frame.jpg` URL. If mode is absent, `/frame.jpg` selects framebuffer and
+other paths select HLS. HLS remains the default route.
 
 Milestone 0 tests receiver playback from a workstation-generated H.264 HLS
 stream. It does not implement phone capture, Android foreground services, Roku
@@ -26,6 +27,30 @@ The stream URL is accepted only as an HTTP(S) URL with a hostname and no
 embedded credentials; launch parameters are length bounded. The optional
 `PIXELSTREAM_FALLBACK_URL` is a build-time manual fallback. Do not point the
 receiver at an untrusted network.
+
+Custom launch parameters `url` and `streamUrl`, plus Roku deep-link parameters
+`contentId` and `mediaType`, are supported. `contentId` must identify an HTTP(S)
+stream URL. Invalid input is reported on screen without logging its URL.
+Development diagnostics are enabled only with `dev=true`; argument values are
+redacted. `supports_input_launch=1` enables warm input-launch events.
+
+Cold launch (stop the app first; replace the sample IPs):
+
+```sh
+curl -i -X POST \
+  'http://192.168.1.50:8060/launch/dev?contentId=http%3A%2F%2F192.168.1.20%3A8766%2Fframe.jpg&mediaType=video&mode=framebuffer&dev=true'
+```
+
+Warm launch (leave the app running; input-launch event):
+
+```sh
+curl -i -X POST \
+  'http://192.168.1.50:8060/launch/dev?contentId=http%3A%2F%2F192.168.1.20%3A8766%2Fframe.jpg&mediaType=video&mode=framebuffer&dev=true'
+```
+
+For HLS, pass `contentId=http%3A%2F%2F192.168.1.20%3A8765%2Fstream.m3u8`
+and `mode=hls`. HTTP 200 alone does not prove the app consumed the launch
+request; verify the Roku display. ECP is only a development test mechanism.
 
 The test runner starts the HTTP server before FFmpeg. FFmpeg uses real-time
 input pacing, a configurable `PIXELSTREAM_SEGMENT_DURATION` (default 2 seconds),

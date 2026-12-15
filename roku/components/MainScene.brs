@@ -1,52 +1,134 @@
 sub init()
     m.player = m.top.findNode("player")
     m.status = m.top.findNode("status")
-    m.top.observeField("launchUrl", "onLaunchUrl")
-    m.player.observeField("state", "onPlayerState")
     m.frameA = m.top.findNode("frameA")
     m.frameB = m.top.findNode("frameB")
     m.frameTimer = m.top.findNode("frameTimer")
     m.frameTimer.observeField("fire", "onFrameTimer")
     m.frameA.observeField("loadStatus", "onFrameLoaded")
     m.frameB.observeField("loadStatus", "onFrameLoaded")
-    m.top.observeField("playbackMode", "onLaunchUrl")
+    m.player.observeField("state", "onPlayerState")
+    m.top.observeField("launchSequence", "onLaunchRequest")
     m.top.observeField("frameIntervalMs", "onFrameIntervalChanged")
     m.frameIntervalMs = m.top.frameIntervalMs
+end sub
 
-    if m.top.launchUrl <> invalid and m.top.launchUrl <> "" then
-        play(m.top.launchUrl)
-    else
+sub onLaunchRequest()
+    result = ResolveLaunch(m.top.launchArgs)
+    if result.error <> "" then
+        m.status.text = result.error
+        print "PixelStream launch diagnostic: " + result.error
+        return
+    end if
+    play(result.url, result.mode)
+end sub
+
+function ResolveLaunch(args as Dynamic) as Object
+    result = { url: "", mode: "", error: "" }
+    candidate = ""
+    hasCandidate = false
+    if args <> invalid then
+        for each key in ["url", "streamUrl", "contentId"]
+            if args.DoesExist(key) then
+                value = args[key]
+                if value <> invalid then
+                    if type(value) <> "String" and type(value) <> "roString" then
+                        candidate = value
+                        hasCandidate = true
+                        exit for
+                    else if value <> "" then
+                        candidate = value
+                        hasCandidate = true
+                        exit for
+                    end if
+                end if
+            end if
+        end for
+    end if
+    if not hasCandidate then
         fallback = ""
         ' A manual fallback may be substituted during packaging by deploy_roku.sh.
-        if fallback <> "" then
-            play(fallback)
-        else
-            m.status.text = "No stream URL. Configure PIXELSTREAM_FALLBACK_URL and reinstall."
+        candidate = fallback
+    end if
+    if candidate = "" and not hasCandidate then
+        result.error = "No stream URL. Supply url, streamUrl, or contentId, or configure a fallback."
+        return result
+    end if
+
+    result.error = ValidateStreamUrl(candidate)
+    if result.error <> "" then return result
+    result.url = candidate
+
+    explicitMode = ""
+    if args <> invalid and args.DoesExist("mode") then
+        explicitMode = args.mode
+        if type(explicitMode) <> "String" and type(explicitMode) <> "roString" then
+            result.error = "Unsupported playback mode. Use hls or framebuffer."
+            return result
         end if
     end if
-end sub
+    if explicitMode <> "" then
+        if explicitMode <> "hls" and explicitMode <> "framebuffer" then
+            result.error = "Unsupported playback mode. Use hls or framebuffer."
+            return result
+        end if
+        result.mode = explicitMode
+    else if IsFramebufferUrl(candidate) then
+        result.mode = "framebuffer"
+    else
+        result.mode = "hls"
+    end if
+    return result
+end function
 
-sub onLaunchUrl()
-    if m.top.launchUrl <> invalid and m.top.launchUrl <> "" then play(m.top.launchUrl)
-end sub
-
-sub play(url as String)
-    if Len(url) > 2048 then return
-    if Left(url, 7) <> "http://" and Left(url, 8) <> "https://" then return
-    if Instr(1, url, "@") > 0 then return
-    if Instr(1, url, " ") > 0 then return
+function ValidateStreamUrl(url as Dynamic) as String
+    if type(url) <> "String" and type(url) <> "roString" then
+        return "Invalid stream URL: expected a text HTTP(S) URL."
+    end if
+    if Len(url) = 0 or Len(url) > 2048 then
+        return "Invalid stream URL: it must contain 1 to 2048 characters."
+    end if
+    if Left(url, 7) <> "http://" and Left(url, 8) <> "https://" then
+        return "Invalid stream URL: only http:// and https:// are supported."
+    end if
+    if Instr(1, url, " ") > 0 or Instr(1, url, Chr(9)) > 0 or Instr(1, url, Chr(10)) > 0 or Instr(1, url, Chr(13)) > 0 then
+        return "Invalid stream URL: whitespace is not allowed."
+    end if
     hostStart = 8
     if Left(url, 8) = "https://" then hostStart = 9
-    authority = Mid(url, hostStart)
-    slash = Instr(1, authority, "/")
-    question = Instr(1, authority, "?")
-    hash = Instr(1, authority, "#")
-    stopAt = Len(authority) + 1
-    if slash > 0 and slash < stopAt then stopAt = slash
-    if question > 0 and question < stopAt then stopAt = question
+    remainder = Mid(url, hostStart)
+    stopAt = Len(remainder) + 1
+    for each delimiter in ["/", "?", "#"]
+        position = Instr(1, remainder, delimiter)
+        if position > 0 and position < stopAt then stopAt = position
+    end for
+    authority = Left(remainder, stopAt - 1)
+    if authority = "" or Instr(1, authority, "@") > 0 then
+        return "Invalid stream URL: a hostname is required; embedded credentials are not allowed."
+    end if
+    return ""
+end function
+
+function IsFramebufferUrl(url as String) as Boolean
+    hostStart = 8
+    if Left(url, 8) = "https://" then hostStart = 9
+    remainder = Mid(url, hostStart)
+    slash = Instr(1, remainder, "/")
+    if slash = 0 then return false
+    path = Mid(remainder, slash)
+    query = Instr(1, path, "?")
+    hash = Instr(1, path, "#")
+    stopAt = Len(path) + 1
+    if query > 0 and query < stopAt then stopAt = query
     if hash > 0 and hash < stopAt then stopAt = hash
-    if stopAt <= 1 then return
-    if m.top.playbackMode = "framebuffer" then
+    path = Left(path, stopAt - 1)
+    return Right(path, Len("/frame.jpg")) = "/frame.jpg"
+end function
+
+sub play(url as String, mode as String)
+    m.frameTimer.control = "stop"
+    m.frameOutstanding = false
+    if mode = "framebuffer" then
         startFramebuffer(url)
         return
     end if
@@ -58,11 +140,10 @@ sub play(url as String)
     content.streamFormat = "hls"
     m.player.content = content
     m.player.control = "play"
-    m.status.text = "Connecting to local stream..."
+    m.status.text = "Connecting to local HLS stream..."
 end sub
 
 sub startFramebuffer(url as String)
-    if Right(url, 9) <> "/frame.jpg" then return
     m.player.control = "stop"
     m.player.visible = false
     m.frameA.visible = false
@@ -132,5 +213,5 @@ end function
 
 sub onPlayerState()
     if m.player.state = "playing" then m.status.text = ""
-    if m.player.state = "error" then m.status.text = "Playback error. Check stream URL and Roku logs."
+    if m.player.state = "error" then m.status.text = "HLS playback error. Check the URL, server, and Roku logs."
 end sub

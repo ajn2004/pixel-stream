@@ -1,7 +1,7 @@
 <component name="MainScene" extends="Scene">
   <interface>
-    <field id="launchUrl" type="string" />
-    <field id="playbackMode" type="string" />
+    <field id="launchArgs" type="assocarray" />
+    <field id="launchSequence" type="integer" value="0" />
     <field id="frameIntervalMs" type="integer" value="0" />
   </interface>
   <children>
