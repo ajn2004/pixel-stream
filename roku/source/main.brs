@@ -5,6 +5,9 @@ sub Main(args as Dynamic)
     scene = screen.CreateScene("MainScene")
     screen.Show()
     scene.launchUrl = ValidatedLaunchUrl(args)
+    if args <> invalid and args.DoesExist("mode") and args.mode = "framebuffer" then
+        scene.playbackMode = "framebuffer"
+    end if
 
     while true
         msg = wait(0, port)

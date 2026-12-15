@@ -3,7 +3,7 @@
 PixelStream is a lightweight, local-network-only project to mirror a Google
 Pixel screen to a Roku. This repository currently contains **Milestone 0 only**:
 a Linux workstation proof of concept for Roku discovery, receiver sideloading,
-and HLS playback. There is no Android app yet.
+HLS playback, and experimental JPEG framebuffer playback. There is no Android app yet.
 
 ## Milestone 0 setup
 
@@ -54,6 +54,16 @@ parameters. That remains an open question and is not used here.
 
 See [architecture](docs/architecture.md), [protocol notes](docs/protocol.md),
 and the [manual integration checklist](docs/architecture.md#manual-integration-checklist).
+
+### Experimental framebuffer benchmark
+
+Start `python3 tools/test_framebuffer.py` (defaults: 1280x720, 15 FPS,
+port 8766) and package/install the receiver. Launch it with the launch
+parameter `mode=framebuffer` and the URL
+`http://<workstation-LAN-IP>:8766/frame.jpg`. Options: `--width`, `--height`,
+`--quality` (FFmpeg qscale 2..31), `--fps` (1..30), and `--port`. See the
+manual benchmark in the architecture document. This is an experimental path;
+HLS remains available and unchanged.
 
 ## Test status
 

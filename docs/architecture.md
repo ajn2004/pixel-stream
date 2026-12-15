@@ -11,6 +11,13 @@ Linux workstation
 Roku SceneGraph Video node <- validated stream URL
 ```
 
+Experimental framebuffer mode uses FFmpeg JPEG image2pipe output, retaining
+only the latest complete JPEG in memory, and an HTTP `GET /frame.jpg` endpoint.
+The Roku receiver uses two Poster nodes, loading the hidden one and swapping
+only after decode success. Sequence query parameters defeat intermediary image
+caches; each image request is serialized. Select it with `mode=framebuffer` and
+a `/frame.jpg` URL. HLS remains the default route.
+
 Milestone 0 tests receiver playback from a workstation-generated H.264 HLS
 stream. It does not implement phone capture, Android foreground services, Roku
 control/session authentication, or end-to-end screen mirroring.
@@ -51,6 +58,28 @@ decode/display; it is not a phone screen-capture latency measurement.
 - [ ] Measure latency with the method above; record Roku model/OS and FFmpeg
   version.
 
+## Framebuffer manual hardware benchmark
+
+1. Start `python3 tools/test_framebuffer.py`; permit inbound TCP 8766 on the
+   workstation's private LAN interface.
+2. Sideload with the framebuffer URL as `PIXELSTREAM_FALLBACK_URL`, then launch
+   with `mode=framebuffer` (the development Roku's tested remote launch method
+   may be used; do not treat ECP as production mobile launch).
+3. Test 1280x720 at 15 FPS first, then 1920x1080 at 15 FPS. Record actual
+   resolution/FPS options, displayed FPS from the receiver, latency measured
+   from the burned-in timestamp using synchronized video, and stability over
+   at least five minutes. Interrupt/recover LAN and press Back/Home.
+4. Record Roku model/software, workstation/FFmpeg version, Wi-Fi conditions,
+   median and p95 latency, displayed FPS, and any stalls or memory warnings.
+   Repeat the HLS test separately as a baseline.
+
+Performance targets (not verified): below 500 ms end-to-end latency and at
+least 15 effective FPS. Existing hardware results apply only to HLS: about
+6–7 seconds minimum with 1-second segments and playlist size 3. Framebuffer
+latency, sustained frame rate, and texture-memory behavior have not yet been
+measured on Roku hardware. The receiver's memory display is an estimate for two
+1920x1080 RGBA textures, not an OS-reported allocation.
+
 ## Unsupported / assumptions requiring hardware
 
 - DIAL launchability of an arbitrary sideloaded app, launch parameter delivery,
@@ -59,8 +88,9 @@ decode/display; it is not a phone screen-capture latency measurement.
 - Roku codec/profile/level, HLS segment, audio/video combination, and playback
   performance vary by model/OS; validate on actual target devices.
 - The demo is cleartext HTTP on a trusted LAN and has no session authentication.
-- Roku remote termination, reconnect semantics, background behavior, Android
-  capture/encoding, and low-latency tuning are not implemented.
+- Roku framebuffer decoding performance, remote termination, reconnect
+  semantics, and background behavior require hardware validation. Android
+  capture/encoding is not implemented.
 - A browser-based text entry UI for stream URLs is intentionally omitted;
   set the manual fallback and reinstall for a simple physical-device test.
 - The workstation HLS integration test does not validate Roku decoding. Roku
