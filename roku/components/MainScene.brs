@@ -1,4 +1,5 @@
 sub init()
+    m.sessionGeneration = 0
     m.player = m.top.findNode("player")
     m.status = m.top.findNode("status")
     m.frameA = m.top.findNode("frameA")
@@ -14,6 +15,7 @@ sub init()
 end sub
 
 sub onLaunchRequest()
+    resetPlayback()
     m.debugFrame = false
     if m.top.launchArgs <> invalid and m.top.launchArgs.DoesExist("dev") then
         m.debugFrame = m.top.launchArgs.dev = "true"
@@ -28,6 +30,20 @@ sub onLaunchRequest()
     print "PixelStream validated stream URL: " + RedactFrameUri(result.url)
     print "PixelStream selected playback mode: " + result.mode
     play(result.url, result.mode)
+end sub
+
+sub resetPlayback()
+    m.sessionGeneration = m.sessionGeneration + 1
+    m.frameTimer.control = "stop"
+    m.frameOutstanding = false
+    m.frameRetries = 0
+    m.player.control = "stop"
+    m.frameA.uri = ""
+    m.frameB.uri = ""
+    m.frameA.visible = false
+    m.frameB.visible = false
+    m.player.visible = false
+    m.status.text = "PixelStream: waiting for a stream URL"
 end sub
 
 function ResolveLaunch(args as Dynamic) as Object
@@ -133,8 +149,6 @@ function IsFramebufferUrl(url as String) as Boolean
 end function
 
 sub play(url as String, mode as String)
-    m.frameTimer.control = "stop"
-    m.frameOutstanding = false
     if mode = "framebuffer" then
         startFramebuffer(url)
         return
@@ -157,6 +171,7 @@ sub startFramebuffer(url as String)
     m.frameB.visible = false
     m.frameBase = url
     m.frameSeq = 0
+    m.frameRetries = 0
     m.frameDisplayed = 0
     m.frameOutstanding = false
     m.frameStarted = CreateObject("roTimespan")
@@ -193,6 +208,7 @@ sub onFrameLoaded()
         m.frameA.visible = m.frameTarget.isSameNode(m.frameA)
         m.frameB.visible = m.frameTarget.isSameNode(m.frameB)
         m.frameOutstanding = false
+        m.frameRetries = 0
         m.frameDisplayed = m.frameDisplayed + 1
         elapsed = m.frameStarted.TotalMilliseconds()
         if elapsed > 0 and m.debugFrame then
@@ -208,9 +224,15 @@ sub onFrameLoaded()
         end if
     else if m.frameTarget.loadStatus = "failed" then
         m.frameOutstanding = false
-        m.frameTimer.duration = 0.5
-        m.status.text = "Framebuffer unavailable; retrying..."
-        m.frameTimer.control = "start"
+        m.frameRetries = m.frameRetries + 1
+        if m.frameRetries <= 3 then
+            m.frameTimer.duration = 0.5 * m.frameRetries
+            m.status.text = "Framebuffer unavailable; reconnecting..."
+            m.frameTimer.control = "start"
+        else
+            m.status.text = "PixelStream: waiting for a stream URL"
+            m.frameBase = ""
+        end if
     end if
 end sub
 
@@ -221,6 +243,7 @@ function RedactFrameUri(uri as String) as String
 end function
 
 sub onFrameTimer()
+    if m.frameBase = "" then return
     requestFrame()
 end sub
 

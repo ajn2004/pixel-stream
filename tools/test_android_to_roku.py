@@ -98,16 +98,26 @@ def main():
     parser.add_argument("--wait", type=int, default=180, help="session/frame wait timeout in seconds")
     parser.add_argument("--frames", type=int, default=3, help="number of advancing JPEGs to validate")
     parser.add_argument("--request-timeout", type=float, default=5.0)
+    launch_group = parser.add_mutually_exclusive_group()
+    launch_group.add_argument("--cold-launch", action="store_true",
+                              help="wait for a new Android session and launch the Roku app")
+    launch_group.add_argument("--existing-session", action="store_true",
+                              help="reuse the currently active Android URL for a Roku warm launch")
     args = parser.parse_args()
     if args.wait < 1 or args.frames < 2:
         parser.error("--wait must be positive and --frames must be at least 2")
 
     baseline_active, baseline_url = session(args.serial)
-    if baseline_active:
+    if args.existing_session and baseline_active and baseline_url:
+        url = baseline_url
+    else:
+        url = ""
+    if baseline_active and not args.existing_session:
         print("Waiting for a new Android session; the currently active session will not be reused")
     deadline = time.monotonic() + args.wait
     try:
-        url = wait_for_new_session(args.serial, baseline_url, deadline)
+        if not url:
+            url = wait_for_new_session(args.serial, baseline_url, deadline)
         print("Found a fresh Android streaming session; validating frames")
         verify_advancing_frames(url, args.frames, args.request_timeout, deadline)
         launch_roku(args.roku, url, args.request_timeout)
