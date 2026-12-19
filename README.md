@@ -143,6 +143,25 @@ playback still needs physical-device confirmation.
 The local build environment must provide JDK 17 and Android SDK platform/build
 tools 35. This repository does not check in a generated APK.
 
+## Make tasks
+
+Run `make help` to list common tasks. `make test` runs workstation tests,
+`make check` also checks Roku BrightScript syntax, and `make deploy` installs
+the Roku receiver.
+
+Copy `.env.example` to `.env` for local settings; `.env` is ignored by Git.
+Set `ROKU_DEV_TARGET` and optionally `PIXELSTREAM_FALLBACK_URL` for `make
+deploy`. The deployment script prompts for the Roku developer password unless
+`ROKU_DEV_PASSWORD` is supplied in the environment.
+
+For Android over Wi-Fi, enable Wireless debugging on the phone and set
+`ANDROID_DEVICE` in `.env` to its ADB address including port
+(for example `192.168.1.42:5555`). Pair/connect the workstation in Android's
+Wireless debugging settings first if required by the device. Run
+`make android-device` to build, test, connect, install, and launch; `make
+android-connect` only connects/checks the ADB connection. `make android-install`
+installs an already-built APK on the currently selected ADB device.
+
 ## Test status
 
 Run all workstation tests with `python3 -m unittest discover -s tests -v`.
